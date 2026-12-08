@@ -1,0 +1,180 @@
+# Backend Readiness Report
+
+Branch: `feature/backend-readiness` (based on `main` at `b115d09`).
+Pull request: #1. Nothing in this report was merged or deployed.
+
+---
+
+## 1. Audit findings
+
+| Area | Result |
+| --- | --- |
+| Multi-tenant isolation | Holds. RLS on all six finance tables, session-derived broker, composite foreign keys, cross-broker tests pass. |
+| Email/password authentication | Works. scrypt hashes, signed HttpOnly cookie, 7-day expiry. |
+| Google authentication | Was missing. Now implemented through Supabase Auth. Not tested live. |
+| Integer paise | Holds. `bigint` in the database, string parsing at the edge, no floats. |
+| Separate receivables and payables | Holds. Separate columns, separate balance fields, separate dashboard totals. |
+| Partial payments | Hold. Each payment is one row; overpayment is rejected under a row lock. |
+| Idempotency | Holds. Unique `(broker_id, idempotency_key)`; a retry returns the first row. |
+| Reversals | Hold. Append-only; reversed rows stay visible and stop counting. |
+| Ledger immutability | Holds. Triggers reject UPDATE and DELETE for every role. |
+| Freight reduction below money moved | Rejected by trigger 0004. |
+| Milestone totals | Open milestones follow a freight change, but a manual amount edit could push a side above the freight. Guard added in `0006`. |
+| Truck owner change after shipments | Allowed, and it could break the shipment/truck-owner relationship. Guard added in `0006`. |
+| Rate limiting | In memory per instance. Not suitable for several instances. |
+| Real-PostgreSQL concurrency | Not executed. No PostgreSQL server or Docker on this machine. |
+
+A separate defect was found and fixed: `truckUpdateSchema` required
+`registrationNumber` on every PATCH, so a partial truck update (including an
+owner change) failed validation with "Required" before it reached any guard.
+
+---
+
+## 2. Changes implemented
+
+1. `supabase/migrations/0006_backend_readiness.sql`
+   - `finance_guard_truck_owner`: a truck used by any shipment cannot change
+     owner. History is never rewritten; create a second truck instead.
+   - `finance_check_milestone_total`: deferred constraint trigger. Non-cancelled
+     milestone amounts on one side cannot exceed the agreed freight. Deferred to
+     commit so the 0005 reconciliation can rewrite several rows in one statement.
+2. `lib/finance/trucks.ts`: a clear `400` before the database guard runs.
+3. `lib/finance/schemas.ts`: `truckUpdateSchema` is now truly partial.
+4. Google sign-in: `app/auth/google/route.ts`, `app/auth/callback/route.ts`,
+   `lib/auth/supabase-server.ts`, exported `bootstrapUser`.
+5. Login and register pages show "Continue with Google" only when Supabase Auth
+   is configured. Email/password is unchanged.
+6. `lib/finance/__tests__/backend-readiness.test.ts`: 5 new tests.
+7. `lib/finance/__tests__/postgres-concurrency.test.ts`: 2 new races.
+8. Docs: `docs/GOOGLE_AUTH.md`, plus updates to `FRONTEND_HANDOFF.md` and
+   `PRODUCTION_SETUP.md`.
+
+---
+
+## 3. Google authentication status
+
+Implemented, **not operational until tested**. It needs a Supabase project with
+the Google provider enabled and Google Cloud OAuth credentials. Neither exists
+here. Exact steps: `docs/GOOGLE_AUTH.md`.
+
+Flow: `/auth/google` → Supabase → Google → `/auth/callback` → code exchange →
+membership check → `/overview`.
+
+Security: PKCE, cookie session, membership resolved from the user id only. A
+returning user keeps their existing organisation. No live project was touched.
+
+---
+
+## 4. Truck-owner protection status
+
+Done and tested. Any shipment that references the truck blocks an owner change,
+regardless of shipment status. The rule is enforced in the database and gives a
+clear API error. A truck with no shipments can still change owner.
+
+Limitation: to move a used truck to a new owner, create a second truck. The
+history of the old truck stays correct.
+
+---
+
+## 5. Milestone consistency
+
+- Dealer and truck-owner milestones are separate (`side` column, separate rows).
+- Percentages are configurable at shipment creation only (default 90 / 10); each
+  pair must total 100.
+- No delivery condition is hardcoded. Milestones are documentation; balances come
+  from transactions.
+- A freight change rebalances open milestones to add up exactly to the new
+  freight. Completed amounts stay frozen. If every milestone on a side is closed,
+  the change is refused.
+- New: milestone amounts on a side can never exceed the freight.
+- Limitation: the stored percentage is the creation-time agreement. After a
+  freight change, amounts are authoritative and the percentage may no longer
+  multiply exactly to the new amount. Clearing a side with a cancelled milestone
+  can leave the total below the freight by design. Neither affects balances.
+
+---
+
+## 6. Concurrency test results
+
+Five real-PostgreSQL races are prepared:
+
+1. Two payment keys whose sum exceeds the freight — one wins.
+2. The same idempotency key in parallel — one row.
+3. A freight reduction below money received — rejected.
+4. Two parallel freight updates — milestones equal the final freight.
+5. A rolled-back payment — no row, no balance change.
+
+**Status: not executed.** No PostgreSQL server or Docker was available and
+`TEST_DATABASE_URL` is unset. PGlite is single-connection, so it cannot prove
+concurrency. Run:
+
+```bash
+TEST_DATABASE_URL=postgresql://user:pass@host:5432/broker_finance_test \
+  npx vitest run lib/finance/__tests__/postgres-concurrency.test.ts
+```
+
+---
+
+## 7. API compatibility
+
+All 15 finance routes were re-read against `docs/FRONTEND_HANDOFF.md`. The
+contract matches: paths, methods, pagination, money in paise, date formats,
+error shapes and status codes. No endpoint needed a contract change. Two rules
+were added to the doc (truck owner lock, milestone cap); no response shape
+changed.
+
+| Frontend need | Endpoint | State |
+| --- | --- | --- |
+| Dashboard | `GET /api/finance/dashboard` | ready |
+| Contacts | `/api/finance/contacts` (+ `/:id`, `/:id/account`, `/import`) | ready |
+| Trucks | `/api/finance/trucks` (+ `/:id`) | ready, partial PATCH fixed |
+| Shipments | `/api/finance/shipments` (+ `/:id`) | ready |
+| Payments received | `POST /api/finance/payments` (`money_in`) | ready |
+| Payments made | `POST /api/finance/payments` (`money_out`) | ready |
+| Partial payments | same endpoint, repeated with new keys | ready |
+| Payment history | `GET /api/finance/payments` | ready |
+| Receivables | `GET /api/finance/outstanding?side=receive` | ready |
+| Payables | `GET /api/finance/outstanding?side=pay` | ready |
+| Shipment history | `GET /api/finance/shipments/:id` (`transactions`) | ready |
+| CSV | `GET /api/finance/export`, `POST /api/finance/contacts/import` | ready |
+
+---
+
+## 8. CI status
+
+`.github/workflows/ci.yml` is unchanged on `main` and runs `npm ci`, `npm test`,
+`npm run typecheck` and `npm run build` on every push and pull request to `main`.
+Run `48188153283` on `main` passed. The pull request runs the same checks.
+
+Branch protection was **not** changed.
+
+---
+
+## 9. Remaining production risks
+
+1. Google login is untested. A live Supabase project and Google credentials are
+   required.
+2. Concurrency on real PostgreSQL is unproven until the five races run.
+3. Rate limiting does not work across instances. Choose a single instance, a
+   Redis/Postgres counter, or an edge rate limit.
+4. No branch protection on `main`; a failing CI run does not block a merge.
+5. No Supabase project, backups or point-in-time recovery yet.
+6. No email verification or account recovery policy configured.
+7. Milestone percentages can differ from amounts after a freight change
+   (documented; does not affect balances).
+
+---
+
+## 10. Next steps before deployment
+
+1. Review and merge PR #1.
+2. Create a Supabase project; run migrations `0001` to `0006` in order.
+3. Configure Google OAuth in Supabase and Google Cloud; set
+   `AUTH_PROVIDER=supabase`, `NEXT_PUBLIC_SUPABASE_URL`,
+   `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_SITE_URL`.
+4. Test Google sign-in with two different accounts; confirm each sees only its
+   own organisation.
+5. Run the concurrency suite against a disposable PostgreSQL database.
+6. Choose and configure the production rate-limit location.
+7. Enable branch protection on `main` after the PR is merged.
+8. Enable backups/PITR and take one test restore.
