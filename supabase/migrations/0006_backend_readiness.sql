@@ -43,12 +43,30 @@ language plpgsql as $$
 declare
   v_shipment uuid;
   v_side milestone_side;
+  v_row_id uuid;
+  v_status milestone_status;
+  v_amount bigint;
   v_freight bigint;
   v_total bigint;
 begin
-  v_shipment := coalesce(new.shipment_id, old.shipment_id);
-  v_side := coalesce(new.side, old.side);
+  -- NEW is not assigned on DELETE and OLD is not assigned on INSERT.
+  -- Read each field from the record that exists for this operation.
+  if tg_op = 'DELETE' then
+    v_shipment := old.shipment_id;
+    v_side := old.side;
+    v_row_id := old.id;
+    v_status := old.status;
+    v_amount := old.amount_paise;
+  else
+    v_shipment := new.shipment_id;
+    v_side := new.side;
+    v_row_id := new.id;
+    v_status := new.status;
+    v_amount := new.amount_paise;
+  end if;
 
+  -- A cascading delete can reach this deferred check after the shipment row
+  -- is already gone. There is then nothing left to validate.
   select case
            when v_side = 'dealer_receivable' then s.dealer_freight_paise
            else s.truck_owner_freight_paise
@@ -57,7 +75,6 @@ begin
   from shipments s
   where s.id = v_shipment;
 
-  -- The shipment is being removed or is not visible: nothing to compare.
   if v_freight is null then
     return null;
   end if;
@@ -68,10 +85,10 @@ begin
   where m.shipment_id = v_shipment
     and m.side = v_side
     and m.status <> 'cancelled'
-    and (tg_op = 'DELETE' or m.id <> new.id);
+    and (tg_op = 'DELETE' or m.id <> v_row_id);
 
-  if tg_op <> 'DELETE' and new.status <> 'cancelled' then
-    v_total := v_total + new.amount_paise;
+  if tg_op <> 'DELETE' and v_status <> 'cancelled' then
+    v_total := v_total + v_amount;
   end if;
 
   if v_total > v_freight then

@@ -38,13 +38,20 @@ owner change) failed validation with "Required" before it reached any guard.
    - `finance_check_milestone_total`: deferred constraint trigger. Non-cancelled
      milestone amounts on one side cannot exceed the agreed freight. Deferred to
      commit so the 0005 reconciliation can rewrite several rows in one statement.
+   - The trigger now branches on `TG_OP` and reads `OLD` on DELETE. The first
+     version read `NEW.id`, which is not assigned during a DELETE, so deleting a
+     milestone (or cascading through it) raised an error. INSERT and UPDATE are
+     unchanged; the total rule is the same.
 2. `lib/finance/trucks.ts`: a clear `400` before the database guard runs.
 3. `lib/finance/schemas.ts`: `truckUpdateSchema` is now truly partial.
 4. Google sign-in: `app/auth/google/route.ts`, `app/auth/callback/route.ts`,
    `lib/auth/supabase-server.ts`, exported `bootstrapUser`.
 5. Login and register pages show "Continue with Google" only when Supabase Auth
    is configured. Email/password is unchanged.
-6. `lib/finance/__tests__/backend-readiness.test.ts`: 5 new tests.
+6. `lib/finance/__tests__/backend-readiness.test.ts`: 12 tests. They cover the
+   truck-owner guard, the milestone cap, single and repeated milestone deletes,
+   organisation cascade, a refused organisation delete with financial history,
+   clean rollback and a bad total at commit.
 7. `lib/finance/__tests__/postgres-concurrency.test.ts`: 2 new races.
 8. Docs: `docs/GOOGLE_AUTH.md`, plus updates to `FRONTEND_HANDOFF.md` and
    `PRODUCTION_SETUP.md`.
@@ -87,6 +94,10 @@ history of the old truck stays correct.
   freight. Completed amounts stay frozen. If every milestone on a side is closed,
   the change is refused.
 - New: milestone amounts on a side can never exceed the freight.
+- Deleting a milestone is allowed for an `owner` or `manager` (no API route does
+  it today). The delete path is now safe: the remaining milestones are
+  re-checked against the freight, and a failed check rolls the whole
+  transaction back.
 - Limitation: the stored percentage is the creation-time agreement. After a
   freight change, amounts are authoritative and the percentage may no longer
   multiply exactly to the new amount. Clearing a side with a cancelled milestone
@@ -162,6 +173,9 @@ Branch protection was **not** changed.
 6. No email verification or account recovery policy configured.
 7. Milestone percentages can differ from amounts after a freight change
    (documented; does not affect balances).
+8. An organisation that has any shipment cannot be deleted. This is the
+   existing shipment guard, not the milestone trigger: financial history is
+   append-only. Offboarding needs an archive/export policy before deletion.
 
 ---
 
