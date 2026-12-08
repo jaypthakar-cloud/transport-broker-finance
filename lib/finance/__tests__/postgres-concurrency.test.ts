@@ -195,4 +195,69 @@ describe.skipIf(!enabled)("real PostgreSQL concurrency", () => {
       editor.release();
     }
   });
+
+  it("parallel freight updates keep the milestone schedule equal to the final freight", async () => {
+    const clientA = await pool.connect();
+    const clientB = await pool.connect();
+    try {
+      const update = (client: PoolClient, freight: number) =>
+        withAuthenticated(client, () =>
+          client.query(`update shipments set dealer_freight_paise = $1 where id = $2`, [
+            freight,
+            SHIPMENT_ID,
+          ]),
+        );
+
+      const results = await Promise.allSettled([
+        update(clientA, 12_000_000),
+        update(clientB, 13_000_000),
+      ]);
+      expect(results.filter((result) => result.status === "fulfilled").length).toBeGreaterThanOrEqual(1);
+
+      const row = await pool.query<{ freight: string; milestones: string }>(
+        `select s.dealer_freight_paise::text as freight,
+                (select coalesce(sum(m.amount_paise), 0)::text
+                 from payment_milestones m
+                 where m.shipment_id = s.id and m.side = 'dealer_receivable'
+                   and m.status <> 'cancelled') as milestones
+         from shipments s where s.id = $1`,
+        [SHIPMENT_ID],
+      );
+      expect(Number(row.rows[0].milestones)).toBe(Number(row.rows[0].freight));
+    } finally {
+      clientA.release();
+      clientB.release();
+    }
+  });
+
+  it("a rolled-back payment leaves no ledger row and no balance change", async () => {
+    const before = await pool.query<{ total: string }>(
+      `select coalesce(sum(amount_paise), 0)::text as total from transactions where shipment_id = $1`,
+      [SHIPMENT_ID],
+    );
+
+    const client = await pool.connect();
+    try {
+      await client.query("begin");
+      await client.query("select set_config('app.user_id', $1, true)", [USER_ID]);
+      await client.query("set local role authenticated");
+      await client.query(
+        `insert into transactions (broker_id, shipment_id, contact_id, direction, amount_paise, idempotency_key)
+         values ($1, $2, $3, 'money_in', 1, 'race-key-rollback')`,
+        [ORG_ID, SHIPMENT_ID, DEALER_ID],
+      );
+      await client.query("rollback");
+    } finally {
+      client.release();
+    }
+
+    const after = await pool.query<{ total: string; rows: string }>(
+      `select coalesce(sum(amount_paise), 0)::text as total,
+              count(*) filter (where idempotency_key = 'race-key-rollback')::text as rows
+       from transactions where shipment_id = $1`,
+      [SHIPMENT_ID],
+    );
+    expect(after.rows[0].total).toBe(before.rows[0].total);
+    expect(Number(after.rows[0].rows)).toBe(0);
+  });
 });

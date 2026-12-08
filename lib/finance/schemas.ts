@@ -34,7 +34,7 @@ export const truckInputSchema = z.object({
   notes: optionalText(1000),
 });
 
-export const truckUpdateSchema = truckInputSchema.partial({ ownerContactId: true });
+export const truckUpdateSchema = truckInputSchema.partial();
 
 const percent = z.number().min(0).max(100);
 

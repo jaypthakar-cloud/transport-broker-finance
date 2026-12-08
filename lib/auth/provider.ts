@@ -39,8 +39,12 @@ export interface AuthProviderImpl {
   getSession(): Promise<Session | null>;
 }
 
-/** Creates profile, organisation and owner membership for a brand new user. */
-async function bootstrapUser(
+/**
+ * Creates profile, organisation and owner membership for a brand new user.
+ * Returns early when the user is already a member of an organisation, so it is
+ * safe to call after every sign-in (including Google OAuth).
+ */
+export async function bootstrapUser(
   sql: SqlClient,
   userId: string,
   email: string,

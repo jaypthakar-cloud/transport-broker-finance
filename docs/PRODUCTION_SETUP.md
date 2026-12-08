@@ -67,6 +67,7 @@ The migrations are plain SQL and are the source of truth:
 | 3 | `supabase/migrations/0003_finance.sql` | brokers, contacts, trucks, shipments, milestones, transactions, policies, balance function |
 | 4 | `supabase/migrations/0004_shipment_guard.sql` | freight/party guard after payments |
 | 5 | `supabase/migrations/0005_finance_production.sql` | milestone reconciliation, no shipment delete, reversal on cancelled shipment |
+| 6 | `supabase/migrations/0006_backend_readiness.sql` | truck-owner change guard, milestone total guard |
 
 The app runs pending migrations automatically on first connection when
 `DATABASE_URL` is set. For production, prefer applying them yourself before the
@@ -82,7 +83,7 @@ npx supabase db push
 
 ### Option B — SQL editor
 
-Open **SQL Editor** and run the five files in the order above. Wait for each to
+Open **SQL Editor** and run the six files in the order above. Wait for each to
 finish. Never run `0005` before `0003`.
 
 ### Verify
@@ -232,8 +233,22 @@ Free projects do not. Treat this as a financial system:
 - Use the session pooler URI on serverless hosts and keep the pool small
   (`DATABASE_POOL_MAX`, default 5).
 - Rate limiting is in memory per server instance (see `lib/finance/rate-limit.ts`).
-  It protects one instance only. Add a shared store before scaling to several
-  instances.
+  It protects one instance only.
+
+  **Production recommendation.** This is safe only while one instance serves
+  every request. Choose one of these before scaling to more than one instance:
+  1. Run the API on a single always-on instance (or a single region with
+     session affinity). Simple, but it limits capacity and gives no protection
+     during a restart.
+  2. Move the counters to a shared store that already exists in the deployment:
+     a Redis instance (for example Upstash) with `INCR` + `EXPIRE`, or
+     Postgres with one row per key and a timestamp window. No new service is
+     needed if Redis is already provisioned.
+  3. Put a rate limit in front of the app at the edge (Cloudflare, Vercel WAF,
+     or the host's gateway), keyed by IP and session.
+
+  Option 2 or 3 is needed for real protection. The in-memory limiter inside the
+  app is a convenience, not a control.
 - CSRF defence is `SameSite=Lax` plus an Origin / `Sec-Fetch-Site` check on
   mutations. Keep the API on the same origin as the frontend.
 - Do not enable a wildcard CORS rule for `/api/finance/*`.
