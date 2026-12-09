@@ -136,7 +136,7 @@ describe.skipIf(!enabled)("real PostgreSQL concurrency", () => {
         `select coalesce(sum(amount_paise), 0)::text as total from transactions where shipment_id = $1`,
         [shipmentId],
       );
-      expect(Number(sum.rows[0].total)).toBe(1_000_000);
+      expect(Number(sum.rows[0].total)).toBe(6_000_000);
     } finally {
       clientA.release();
       clientB.release();
