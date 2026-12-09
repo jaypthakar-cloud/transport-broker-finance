@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getAppContext } from "@/lib/auth/context";
 import { registerAction } from "@/app/auth-actions";
+import { googleAuthEnabled } from "@/lib/auth/supabase-server";
 import { Button, Field, Input, Notice } from "@/components/ui";
 
 export const metadata = { title: "Create account · Fleet Fuel Intelligence" };
@@ -32,6 +33,20 @@ export default async function RegisterPage({
         {params?.error ? (
           <div className="mt-4">
             <Notice tone="red">{params.error}</Notice>
+          </div>
+        ) : null}
+
+        {googleAuthEnabled() ? (
+          <div className="mt-6">
+            <a
+              href="/auth/google"
+              className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
+            >
+              Continue with Google
+            </a>
+            <p className="mt-4 text-center text-xs text-slate-500">
+              A business account is created from your Google name, or use email below.
+            </p>
           </div>
         ) : null}
 

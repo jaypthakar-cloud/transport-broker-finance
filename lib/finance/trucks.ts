@@ -65,6 +65,22 @@ export async function updateTruck(
   const parsed = truckUpdateSchema.parse(input);
   return withUserContext(ctx.userId, async (sql) => {
     if (parsed.ownerContactId) {
+      const current = await sql.query(
+        `select owner_contact_id from trucks where broker_id = $1 and id = $2`,
+        [ctx.orgId, truckId],
+      );
+      if (current.rows.length === 0) throw new NotFoundError("Truck");
+      if (String(current.rows[0].owner_contact_id) !== parsed.ownerContactId) {
+        const used = await sql.query(
+          `select 1 from shipments where broker_id = $1 and truck_id = $2 limit 1`,
+          [ctx.orgId, truckId],
+        );
+        if (used.rows.length > 0) {
+          throw new UserFacingError(
+            "This truck is used by a shipment, so its owner cannot be changed. Keep the truck with its owner, or create a second truck for the new owner.",
+          );
+        }
+      }
       await ensureContactRole(sql, ctx, parsed.ownerContactId, "truck_owner");
     }
     let result;

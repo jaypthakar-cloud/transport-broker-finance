@@ -10,10 +10,11 @@
  *   TEST_DATABASE_URL=postgresql://user:pass@host:5432/broker_finance_test \
  *     npx vitest run lib/finance/__tests__/postgres-concurrency.test.ts
  *
- * In this environment no PostgreSQL server or Docker was available, so this
- * suite was NOT executed. Its result must not be reported as verified.
+ * Each test creates its own shipment so one test's payments can never change
+ * another test's starting balance.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import { runMigrations, type SqlClient } from "@/lib/db/connection";
 
@@ -26,6 +27,7 @@ const databaseName = (() => {
     return "";
   }
 })();
+// A disposable database only: the name must say "test". This file drops schemas.
 const enabled = connectionString.length > 0 && /test/i.test(databaseName);
 
 const USER_ID = "11111111-1111-4111-8111-111111111111";
@@ -33,14 +35,10 @@ const ORG_ID = "aaaaaaaa-1111-4111-8111-111111111111";
 const DEALER_ID = "cccccccc-1111-4111-8111-111111111111";
 const OWNER_ID = "dddddddd-1111-4111-8111-111111111111";
 const TRUCK_ID = "eeeeeeee-1111-4111-8111-111111111111";
-const SHIPMENT_ID = "ffffffff-1111-4111-8111-111111111111";
 
 let pool: Pool;
 
-async function withAuthenticated<T>(
-  client: PoolClient,
-  fn: () => Promise<T>,
-): Promise<T> {
+async function withAuthenticated<T>(client: PoolClient, fn: () => Promise<T>): Promise<T> {
   await client.query("begin");
   try {
     await client.query("select set_config('app.user_id', $1, true)", [USER_ID]);
@@ -52,6 +50,18 @@ async function withAuthenticated<T>(
     await client.query("rollback");
     throw error;
   }
+}
+
+/** A fresh shipment per test, so tests never share a balance. */
+async function newShipment(dealerFreight = 10_000_000, ownerFreight = 8_000_000): Promise<string> {
+  const id = randomUUID();
+  await pool.query(
+    `insert into shipments (id, broker_id, dealer_contact_id, truck_owner_contact_id, truck_id,
+       dealer_freight_paise, truck_owner_freight_paise)
+     values ($1, $2, $3, $4, $5, $6, $7)`,
+    [id, ORG_ID, DEALER_ID, OWNER_ID, TRUCK_ID, dealerFreight, ownerFreight],
+  );
+  return id;
 }
 
 describe.skipIf(!enabled)("real PostgreSQL concurrency", () => {
@@ -95,40 +105,27 @@ describe.skipIf(!enabled)("real PostgreSQL concurrency", () => {
        values ($1, $2, $3, 'GJ 01 RACE 1')`,
       [TRUCK_ID, ORG_ID, OWNER_ID],
     );
-    await pool.query(
-      `insert into shipments (id, broker_id, dealer_contact_id, truck_owner_contact_id, truck_id,
-         dealer_freight_paise, truck_owner_freight_paise)
-       values ($1, $2, $3, $4, $5, 10000000, 8000000)`,
-      [SHIPMENT_ID, ORG_ID, DEALER_ID, OWNER_ID, TRUCK_ID],
-    );
   }, 120_000);
 
   afterAll(async () => {
     await pool?.end();
   });
 
-  it("two different payment keys cannot both pass the agreed amount", async () => {
+  it("concurrent overpayment: two different keys whose sum exceeds the freight, one wins", async () => {
+    const shipmentId = await newShipment(10_000_000, 8_000_000);
     const clientA = await pool.connect();
     const clientB = await pool.connect();
     try {
-      const payments = [
-        withAuthenticated(clientA, () =>
-          clientA.query(
+      const pay = (client: PoolClient, key: string) =>
+        withAuthenticated(client, () =>
+          client.query(
             `insert into transactions (broker_id, shipment_id, contact_id, direction, amount_paise, idempotency_key)
-             values ($1, $2, $3, 'money_in', 6000000, 'race-key-a')`,
-            [ORG_ID, SHIPMENT_ID, DEALER_ID],
+             values ($1, $2, $3, 'money_in', 6000000, $4)`,
+            [ORG_ID, shipmentId, DEALER_ID, key],
           ),
-        ),
-        withAuthenticated(clientB, () =>
-          clientB.query(
-            `insert into transactions (broker_id, shipment_id, contact_id, direction, amount_paise, idempotency_key)
-             values ($1, $2, $3, 'money_in', 6000000, 'race-key-b')`,
-            [ORG_ID, SHIPMENT_ID, DEALER_ID],
-          ),
-        ),
-      ];
+        );
 
-      const results = await Promise.allSettled(payments);
+      const results = await Promise.allSettled([pay(clientA, "race-key-a"), pay(clientB, "race-key-b")]);
       const fulfilled = results.filter((result) => result.status === "fulfilled");
       const rejected = results.filter((result) => result.status === "rejected");
       expect(fulfilled).toHaveLength(1);
@@ -137,7 +134,7 @@ describe.skipIf(!enabled)("real PostgreSQL concurrency", () => {
 
       const sum = await pool.query<{ total: string }>(
         `select coalesce(sum(amount_paise), 0)::text as total from transactions where shipment_id = $1`,
-        [SHIPMENT_ID],
+        [shipmentId],
       );
       expect(Number(sum.rows[0].total)).toBe(6_000_000);
     } finally {
@@ -146,7 +143,8 @@ describe.skipIf(!enabled)("real PostgreSQL concurrency", () => {
     }
   });
 
-  it("two parallel submissions with the same idempotency key create one row", async () => {
+  it("duplicate idempotency keys: parallel submissions create one row", async () => {
+    const shipmentId = await newShipment();
     const clientA = await pool.connect();
     const clientB = await pool.connect();
     const insert = (client: PoolClient) =>
@@ -154,7 +152,7 @@ describe.skipIf(!enabled)("real PostgreSQL concurrency", () => {
         client.query(
           `insert into transactions (broker_id, shipment_id, contact_id, direction, amount_paise, idempotency_key)
            values ($1, $2, $3, 'money_in', 1000000, 'race-key-same')`,
-          [ORG_ID, SHIPMENT_ID, DEALER_ID],
+          [ORG_ID, shipmentId, DEALER_ID],
         ),
       );
 
@@ -173,26 +171,99 @@ describe.skipIf(!enabled)("real PostgreSQL concurrency", () => {
     }
   });
 
-  it("a concurrent freight reduction below received money is rejected", async () => {
+  it("freight reduction while a payment is in flight is rejected after the lock releases", async () => {
+    const shipmentId = await newShipment(10_000_000, 8_000_000);
     const payer = await pool.connect();
     const editor = await pool.connect();
     try {
-      // Leave a known amount received first.
-      await withAuthenticated(payer, () =>
-        payer.query(
-          `insert into transactions (broker_id, shipment_id, contact_id, direction, amount_paise, idempotency_key)
-           values ($1, $2, $3, 'money_in', 8000000, 'race-key-freight')`,
-          [ORG_ID, SHIPMENT_ID, DEALER_ID],
-        ),
+      // An uncommitted payment holds the row lock on the shipment.
+      await payer.query("begin");
+      await payer.query("select set_config('app.user_id', $1, true)", [USER_ID]);
+      await payer.query("set local role authenticated");
+      await payer.query(
+        `insert into transactions (broker_id, shipment_id, contact_id, direction, amount_paise, idempotency_key)
+         values ($1, $2, $3, 'money_in', 8000000, 'race-key-freight')`,
+        [ORG_ID, shipmentId, DEALER_ID],
       );
 
+      // The edit blocks on that lock, then sees the money once the payment commits.
       const edit = withAuthenticated(editor, () =>
-        editor.query(`update shipments set dealer_freight_paise = 5000000 where id = $1`, [SHIPMENT_ID]),
+        editor.query(`update shipments set dealer_freight_paise = 5000000 where id = $1`, [shipmentId]),
       );
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await payer.query("commit");
+
       await expect(edit).rejects.toThrow(/reduced below the money already received/i);
+
+      const freight = await pool.query<{ dealer_freight_paise: string }>(
+        `select dealer_freight_paise::text from shipments where id = $1`,
+        [shipmentId],
+      );
+      expect(Number(freight.rows[0].dealer_freight_paise)).toBe(10_000_000);
     } finally {
       payer.release();
       editor.release();
     }
+  });
+
+  it("parallel freight updates keep the milestone schedule equal to the final freight", async () => {
+    const shipmentId = await newShipment();
+    const clientA = await pool.connect();
+    const clientB = await pool.connect();
+    try {
+      const update = (client: PoolClient, freight: number) =>
+        withAuthenticated(client, () =>
+          client.query(`update shipments set dealer_freight_paise = $1 where id = $2`, [freight, shipmentId]),
+        );
+
+      const results = await Promise.allSettled([update(clientA, 12_000_000), update(clientB, 13_000_000)]);
+      expect(results.filter((result) => result.status === "fulfilled").length).toBeGreaterThanOrEqual(1);
+
+      const row = await pool.query<{ freight: string; milestones: string }>(
+        `select s.dealer_freight_paise::text as freight,
+                (select coalesce(sum(m.amount_paise), 0)::text
+                 from payment_milestones m
+                 where m.shipment_id = s.id and m.side = 'dealer_receivable'
+                   and m.status <> 'cancelled') as milestones
+         from shipments s where s.id = $1`,
+        [shipmentId],
+      );
+      expect(Number(row.rows[0].milestones)).toBe(Number(row.rows[0].freight));
+    } finally {
+      clientA.release();
+      clientB.release();
+    }
+  });
+
+  it("a rolled-back payment leaves no ledger row and no balance change", async () => {
+    const shipmentId = await newShipment();
+    const before = await pool.query<{ total: string }>(
+      `select coalesce(sum(amount_paise), 0)::text as total from transactions where shipment_id = $1`,
+      [shipmentId],
+    );
+
+    const client = await pool.connect();
+    try {
+      await client.query("begin");
+      await client.query("select set_config('app.user_id', $1, true)", [USER_ID]);
+      await client.query("set local role authenticated");
+      await client.query(
+        `insert into transactions (broker_id, shipment_id, contact_id, direction, amount_paise, idempotency_key)
+         values ($1, $2, $3, 'money_in', 1, 'race-key-rollback')`,
+        [ORG_ID, shipmentId, DEALER_ID],
+      );
+      await client.query("rollback");
+    } finally {
+      client.release();
+    }
+
+    const after = await pool.query<{ total: string; rows: string }>(
+      `select coalesce(sum(amount_paise), 0)::text as total,
+              count(*) filter (where idempotency_key = 'race-key-rollback')::text as rows
+       from transactions where shipment_id = $1`,
+      [shipmentId],
+    );
+    expect(after.rows[0].total).toBe(before.rows[0].total);
+    expect(Number(after.rows[0].rows)).toBe(0);
   });
 });

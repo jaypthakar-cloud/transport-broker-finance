@@ -36,6 +36,7 @@ Files:
 | `supabase/migrations/0001_init.sql` | existing auth/organisation schema and RLS helpers |
 | `supabase/migrations/0003_finance.sql` | finance tables, policies, balance function |
 | `supabase/migrations/0004_shipment_guard.sql` | freight/party guard after payments |
+| `supabase/migrations/0006_backend_readiness.sql` | truck-owner change guard, milestone total guard |
 | `lib/finance/*.ts` | services (contacts, trucks, shipments, payments, reports, CSV) |
 | `lib/finance/api.ts` | session guard, JSON body reader, error → HTTP mapping |
 | `app/api/finance/**` | HTTP endpoints |
@@ -101,12 +102,17 @@ Content-Type: application/json
 5. Roles: `owner` and `manager` can write. `viewer` can read and gets `403` on
    writes. The check exists in the service **and** in Row Level Security; the UI
    rule is only a convenience.
-6. State-changing requests must be same-origin. Browsers that send `Origin` or
+6. Google sign-in exists through Supabase Auth (`/auth/google` → `/auth/callback`).
+   It is shown on the login and register pages only when
+   `AUTH_PROVIDER=supabase` and the Supabase keys are set. It is **not tested**
+   with live credentials. Setup: [docs/GOOGLE_AUTH.md](GOOGLE_AUTH.md). Email and
+   password keep working in both modes.
+7. State-changing requests must be same-origin. Browsers that send `Origin` or
    `Sec-Fetch-Site` must match this site, otherwise `403` "Cross-site request
    blocked." Same-origin `fetch` needs no extra header.
-7. Send `Content-Type: application/json` on every JSON body. A missing or wrong
+8. Send `Content-Type: application/json` on every JSON body. A missing or wrong
    content type is `400`.
-8. Finance mutations are rate limited per signed-in user in one server process:
+9. Finance mutations are rate limited per signed-in user in one server process:
    60 writes/min, 20 payments/min, 10 reversals/min, 5 imports/min. A `429`
    includes `retryAfterSeconds` and a `Retry-After` header.
 
@@ -368,6 +374,11 @@ broker's truck.
 Frontend flow for "Add truck": pick owner → `POST /trucks`. To fill the truck
 picker for a shipment, call `GET /trucks?ownerContactId=<id>`.
 
+A truck's owner **cannot** be changed once any shipment uses that truck. The
+API returns `400` "This truck is used by a shipment, so its owner cannot be
+changed…". Create a second truck for the new owner instead. A truck with no
+shipments can still change owner.
+
 ---
 
 ### 5.4 Shipments
@@ -527,6 +538,12 @@ Rules enforced by the database:
   "notes": null
 }
 ```
+
+Milestone amounts on one side can never add up to more than the agreed freight
+of that side. A change that would exceed it is rejected with `400`, and the
+earlier amounts stay as they were. Completed milestone amounts are frozen.
+Opening and completed milestones may add up to **less** than the freight when a
+milestone is cancelled; balances never depend on milestones.
 
 Setting `status: "completed"` fills `completedAt`. Milestones do not complete
 automatically when a payment is recorded. A freight change recalculates the open
@@ -857,6 +874,7 @@ Migrations are plain SQL and run in filename order:
 - `0004_shipment_guard.sql` — protection after payments
 - `0005_finance_production.sql` — milestone reconciliation, no shipment delete,
   reversal after cancellation
+- `0006_backend_readiness.sql` — truck-owner change guard, milestone total guard
 
 Local: nothing to do. The first connection creates `.data/pglite` and applies all
 migrations automatically.
@@ -866,8 +884,9 @@ Supabase, option A: install the Supabase CLI, link the project, then
 
 Supabase, option B: open the SQL editor and run the files in order, one at a
 time. Do not skip `0001`, because `0003` depends on its helpers and tables.
+Run `0006` last.
 
-Verify: `select id from app_migrations order by id;` should list all five files.
+Verify: `select id from app_migrations order by id;` should list all six files.
 Each migration replaces functions from the previous one, so the order matters.
 The full production procedure (RLS checks, backups, real concurrency test) is in
 [`docs/PRODUCTION_SETUP.md`](PRODUCTION_SETUP.md).
@@ -917,6 +936,7 @@ seeds the demo fleet again. It also removes any finance data you created locally
 
 - No finance screens, charts or forms.
 - No Supabase project, deployment or live authentication test.
+- Google sign-in is implemented but not tested with real credentials.
 - No historical Excel import of shipments or payments (contacts only).
 - No automatic milestone completion, statements, invoices, PDF, GST or TDS.
 - No notifications, WhatsApp or SMS.
