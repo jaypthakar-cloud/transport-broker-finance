@@ -176,7 +176,7 @@ changed.
 
 `.github/workflows/ci.yml` runs on every push and pull request to `main`:
 
-1. `npm ci`
+1. `npm ci` (uses `actions/checkout@v7` — v7.0.1 — and `actions/setup-node@v7` — v7.2.0)
 2. Confirm the test database is empty and is named `broker_finance_test`
 3. `npm test` — all application tests plus the real-PostgreSQL concurrency suite
 4. Verify all six migrations were applied
@@ -197,13 +197,18 @@ Results:
 
 | Run | Commit | Result |
 | --- | --- | --- |
+| [48196355573](https://github.com/jaypthakar-cloud/transport-broker-finance/actions/runs/48196355573) | `cf810db` | success — checkout v7.0.1, setup-node v7.2.0, PostgreSQL 17.12, **124 passed (124), 0 skipped**, 6 migrations applied, no deprecation warning |
 | [48193821030](https://github.com/jaypthakar-cloud/transport-broker-finance/actions/runs/48193821030) | `b4966a3` | success — PostgreSQL 17.12, 0 tables before migrations, **124 passed (124), 0 skipped**, 13 files, 6 migrations applied |
 | [48194508557](https://github.com/jaypthakar-cloud/transport-broker-finance/actions/runs/48194508557) | `3cfe617` | **failure by design** — a temporary wrong assertion made the concurrency step exit 1, so the job stopped before typecheck and build |
 
 The failing run was a deliberate check that the workflow catches a concurrency
 failure. It was reverted immediately; the assertion was never a product change.
 
-Branch protection was **not** changed.
+**Branch protection is not available yet.** GitHub refuses both classic
+protection and rulesets for a private repository on a free account:
+`403 — Upgrade to GitHub Pro or make this repository public`. `main` is
+therefore still unprotected. A failing check does not block a merge until the
+repository is made public or the account is upgraded.
 
 ---
 
