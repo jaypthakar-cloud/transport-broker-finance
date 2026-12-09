@@ -30,7 +30,7 @@ export async function loginAction(formData: FormData) {
   }
 
   revalidatePath("/", "layout");
-  redirect("/overview");
+  redirect("/finance");
 }
 
 export async function registerAction(formData: FormData) {
@@ -56,7 +56,7 @@ export async function registerAction(formData: FormData) {
   }
 
   revalidatePath("/", "layout");
-  redirect("/overview");
+  redirect("/finance");
 }
 
 export async function logoutAction() {
