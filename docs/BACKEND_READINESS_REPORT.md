@@ -48,11 +48,13 @@ owner change) failed validation with "Required" before it reached any guard.
    `lib/auth/supabase-server.ts`, exported `bootstrapUser`.
 5. Login and register pages show "Continue with Google" only when Supabase Auth
    is configured. Email/password is unchanged.
-6. `lib/finance/__tests__/backend-readiness.test.ts`: 12 tests. They cover the
+6. `lib/finance/__tests__/postgres-concurrency.test.ts`: one shipment per test,
+   so a payment in one test cannot change another test's balance. Test 3 now
+   races a real uncommitted payment against a freight edit.
+7. `lib/finance/__tests__/backend-readiness.test.ts`: 12 tests. They cover the
    truck-owner guard, the milestone cap, single and repeated milestone deletes,
    organisation cascade, a refused organisation delete with financial history,
    clean rollback and a bad total at commit.
-7. `lib/finance/__tests__/postgres-concurrency.test.ts`: 2 new races.
 8. Docs: `docs/GOOGLE_AUTH.md`, plus updates to `FRONTEND_HANDOFF.md` and
    `PRODUCTION_SETUP.md`.
 
@@ -107,22 +109,41 @@ history of the old truck stays correct.
 
 ## 6. Concurrency test results
 
-Five real-PostgreSQL races are prepared:
+**Executed. 5 passed, 0 failed, 0 skipped.**
 
-1. Two payment keys whose sum exceeds the freight — one wins.
-2. The same idempotency key in parallel — one row.
-3. A freight reduction below money received — rejected.
-4. Two parallel freight updates — milestones equal the final freight.
-5. A rolled-back payment — no row, no balance change.
+Environment: PostgreSQL **17.6** (official EnterpriseDB Windows binaries), run
+portable from a temporary folder. No installer, no Windows service, no admin
+rights. Cluster at `127.0.0.1:55432`, database `broker_finance_test`, trust
+authentication for the local `postgres` user only. The folder was deleted after
+the run.
 
-**Status: not executed.** No PostgreSQL server or Docker was available and
-`TEST_DATABASE_URL` is unset. PGlite is single-connection, so it cannot prove
-concurrency. Run:
+Migrations applied by the test: `0001_init.sql`, `0002_profile_email.sql`,
+`0003_finance.sql`, `0004_shipment_guard.sql`, `0005_finance_production.sql`,
+`0006_backend_readiness.sql`.
+
+| # | Test | Result |
+| --- | --- | --- |
+| 1 | Two keys whose sum exceeds the freight | pass — one committed, one rejected with the overpayment error, ledger holds 60,00,000 paise |
+| 2 | Same idempotency key in parallel | pass — one row |
+| 3 | Freight reduction while a payment is in flight | pass — the edit blocked on the shipment lock, then was rejected after the payment committed; freight unchanged |
+| 4 | Two parallel freight updates | pass — milestones equal the final freight |
+| 5 | Rolled-back payment | pass — no ledger row, balance unchanged |
+
+First run found one real problem, in the test file: all five tests shared one
+shipment, so test 1's payment made test 3's setup fail. Each test now creates
+its own shipment, and test 3 opens a real lock race (an uncommitted payment, an
+edit that blocks, then a commit). No financial logic was changed to make a test
+pass.
+
+Re-run the suite with:
 
 ```bash
 TEST_DATABASE_URL=postgresql://user:pass@host:5432/broker_finance_test \
   npx vitest run lib/finance/__tests__/postgres-concurrency.test.ts
 ```
+
+The file still refuses to run unless the database name contains `test`, because
+it drops the `public`, `app` and `auth` schemas.
 
 ---
 
@@ -165,7 +186,9 @@ Branch protection was **not** changed.
 
 1. Google login is untested. A live Supabase project and Google credentials are
    required.
-2. Concurrency on real PostgreSQL is unproven until the five races run.
+2. Concurrency is now proven on PostgreSQL 17.6 locally. The production
+   database (Supabase) must still run the same file once before go-live, because
+   connection pooling and server settings differ.
 3. Rate limiting does not work across instances. Choose a single instance, a
    Redis/Postgres counter, or an edge rate limit.
 4. No branch protection on `main`; a failing CI run does not block a merge.
@@ -188,7 +211,8 @@ Branch protection was **not** changed.
    `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_SITE_URL`.
 4. Test Google sign-in with two different accounts; confirm each sees only its
    own organisation.
-5. Run the concurrency suite against a disposable PostgreSQL database.
+5. Run the concurrency suite against a disposable database on the chosen host
+   (it passed locally on PostgreSQL 17.6).
 6. Choose and configure the production rate-limit location.
 7. Enable branch protection on `main` after the PR is merged.
 8. Enable backups/PITR and take one test restore.

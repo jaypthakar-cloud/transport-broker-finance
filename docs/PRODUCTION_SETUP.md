@@ -271,6 +271,8 @@ It checks three races on independent connections:
 2. the same idempotency key in parallel — one row only;
 3. a freight reduction below money already received — rejected.
 
-**This test has not been run in this environment.** No PostgreSQL server or
-Docker was available. Run it before claiming concurrency is verified. Never
-point it at production.
+**Result:** all five races pass on PostgreSQL 17.6 (portable local cluster).
+The suite has not yet run against a Supabase project. Run it once on the
+staging database before go-live. Never point it at production: the file drops
+the `public`, `app` and `auth` schemas and refuses a database whose name does
+not contain `test`.
