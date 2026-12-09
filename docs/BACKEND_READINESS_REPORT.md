@@ -174,9 +174,34 @@ changed.
 
 ## 8. CI status
 
-`.github/workflows/ci.yml` is unchanged on `main` and runs `npm ci`, `npm test`,
-`npm run typecheck` and `npm run build` on every push and pull request to `main`.
-Run `48188153283` on `main` passed. The pull request runs the same checks.
+`.github/workflows/ci.yml` runs on every push and pull request to `main`:
+
+1. `npm ci`
+2. Confirm the test database is empty and is named `broker_finance_test`
+3. `npm test` — all application tests plus the real-PostgreSQL concurrency suite
+4. Verify all six migrations were applied
+5. `npm run typecheck`
+6. `npm run build`
+
+The job starts an ephemeral **`postgres:17`** service container (PostgreSQL
+**17.12** in the run below). It is published only to `127.0.0.1` on the runner,
+uses throwaway CI credentials, and is destroyed with the runner. There is no
+persistent database and no production credential.
+
+`TEST_DATABASE_URL` is set to
+`postgresql://postgres:***@127.0.0.1:5432/broker_finance_test`. The destructive
+test guard is unchanged: the suite drops `public`, `app` and `auth`, so it only
+runs when the database name contains `test`.
+
+Results:
+
+| Run | Commit | Result |
+| --- | --- | --- |
+| [48193821030](https://github.com/jaypthakar-cloud/transport-broker-finance/actions/runs/48193821030) | `b4966a3` | success — PostgreSQL 17.12, 0 tables before migrations, **124 passed (124), 0 skipped**, 13 files, 6 migrations applied |
+| [48194508557](https://github.com/jaypthakar-cloud/transport-broker-finance/actions/runs/48194508557) | `3cfe617` | **failure by design** — a temporary wrong assertion made the concurrency step exit 1, so the job stopped before typecheck and build |
+
+The failing run was a deliberate check that the workflow catches a concurrency
+failure. It was reverted immediately; the assertion was never a product change.
 
 Branch protection was **not** changed.
 
