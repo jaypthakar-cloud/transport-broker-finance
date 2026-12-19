@@ -8,6 +8,7 @@ import type {
   ContactRole,
   OutstandingRow,
   PaymentMilestone,
+  ReturnLoad,
   Shipment,
   ShipmentBalance,
   ShipmentStatus,
@@ -89,6 +90,11 @@ export function mapShipment(row: Row): Shipment {
     goodsDescription: (row.goods_description as string | null) ?? null,
     loadingLocation: (row.loading_location as string | null) ?? null,
     deliveryLocation: (row.delivery_location as string | null) ?? null,
+    dieselPaise: row.diesel_paise == null ? null : decimals(row.diesel_paise),
+    returnLoad:
+      row.return_load === "empty" || row.return_load === "booked"
+        ? (row.return_load as ReturnLoad)
+        : null,
     dealerFreightPaise: decimals(row.dealer_freight_paise),
     truckOwnerFreightPaise: decimals(row.truck_owner_freight_paise),
     dealerInitialPercent: decimals(row.dealer_initial_percent),
@@ -164,6 +170,9 @@ export function mapOutstanding(row: Row): OutstandingRow {
     referenceNumber: String(row.reference_number),
     shipmentDate: dateOnlyRequired(row.shipment_date),
     status: str(row.status, "in_transit") as ShipmentStatus,
+    dieselPaise: row.diesel_paise == null ? null : decimals(row.diesel_paise),
+    dealerFreightPaise: decimals(row.dealer_freight_paise),
+    truckOwnerFreightPaise: decimals(row.truck_owner_freight_paise),
     contactId: String(row.contact_id),
     contactName: String(row.contact_name),
     contactPhone: String(row.contact_phone ?? ""),

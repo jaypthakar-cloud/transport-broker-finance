@@ -1,25 +1,178 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
-    sans-serif;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Gujarati", "Helvetica Neue", Arial, sans-serif;
+  --font-plus: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Gujarati", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* Design tokens from the mockups. */
+:root {
+  --color-primary: #1D4ED8;
+  --color-primary-container: #DBEAFE;
+  --color-on-primary-container: #1E3A8A;
+  --color-secondary: #475569;
+  --color-secondary-container: #E2E8F0;
+  --color-on-secondary-container: #1E293B;
+  --color-error: #BA1A1A;
+  --color-error-container: #FFDAD6;
+  --color-on-error-container: #93000A;
+  --color-warning-container: #FEF3C7;
+  --color-on-warning-container: #78350F;
+  --color-warning-outline: #F59E0B;
+  --color-badge-dark: #0F172A;
+  --color-on-badge-dark: #FFFFFF;
+  --color-badge-soft: #EFF6FF;
+  --color-on-badge-soft: #1E40AF;
+  --color-background: #F4F6FA;
+  --color-on-background: #0F172A;
+  --color-surface-container-lowest: #FFFFFF;
+  --color-surface-container-low: #F8FAFC;
+  --color-surface-container: #F1F5F9;
+  --color-surface-container-high: #E2E8F0;
+  --color-on-surface: #0F172A;
+  --color-on-surface-variant: #475569;
+  --color-outline: #637289;
+  --color-outline-variant: #CBD5E1;
 }
 
 html {
   -webkit-text-size-adjust: 100%;
 }
 
+html,
+body {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
 body {
   font-family: var(--font-sans);
+  background-color: var(--color-background);
+  color: var(--color-on-surface);
+}
+
+/* Finance canvas and cards */
+.finance-canvas {
+  background-color: var(--color-background);
+}
+
+.finance-card {
+  background-color: var(--color-surface-container-lowest);
+  border: 1px solid var(--color-outline-variant);
+  border-radius: 0.75rem;
+}
+
+.finance-primary {
+  color: var(--color-primary);
+}
+
+.finance-primary-bg {
+  background-color: var(--color-primary);
+  color: #fff;
+}
+
+.finance-surface {
+  background-color: var(--color-surface-container-low);
+}
+
+.finance-surface-variant {
+  background-color: var(--color-surface-container);
+}
+
+.finance-on-surface {
+  color: var(--color-on-surface);
+}
+
+.finance-on-surface-variant {
+  color: var(--color-on-surface-variant);
+}
+
+.finance-outline {
+  border-color: var(--color-outline-variant);
+}
+
+.finance-warning-bg {
+  background-color: var(--color-warning-container);
+  color: var(--color-on-warning-container);
+  border: 1px solid var(--color-warning-outline);
+}
+
+.finance-error-bg {
+  background-color: var(--color-error-container);
+  color: var(--color-on-error-container);
+}
+
+.finance-primary-container-bg {
+  background-color: var(--color-primary-container);
+  color: var(--color-on-primary-container);
+}
+
+.finance-badge-dark {
+  background-color: var(--color-badge-dark);
+  color: var(--color-on-badge-dark);
+}
+
+.finance-badge-soft {
+  background-color: var(--color-badge-soft);
+  color: var(--color-on-badge-soft);
 }
 
 /* Numeric columns line up in tables and stat cards. */
 .tabular {
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
 }
 
-/* Leaflet needs a sane container height and its controls styled for touch. */
+/* The finance product stays readable and touch friendly on phones. */
+.finance-shell {
+  min-width: 0;
+}
+
+.finance-shell main {
+  overflow-wrap: anywhere;
+}
+
+.finance-shell main h1,
+.finance-shell main h2,
+.finance-shell main h3 {
+  font-family: var(--font-plus);
+}
+
+.finance-shell main :is(.text-xs, .text-sm, .text-base, [class*="text-[11px]"], [class*="text-[12px]"], [class*="text-[17px]"]):not(h1, h2, h3, h4, h5, h6) {
+  font-size: 18px !important;
+  line-height: 1.35;
+}
+
+.finance-shell main h1 {
+  font-size: 22px !important;
+  line-height: 1.25;
+}
+
+.finance-shell main h2 {
+  font-size: 20px !important;
+}
+
+.finance-shell main a,
+.finance-shell main button {
+  min-height: 56px;
+}
+
+/* Bottom bar: icons on top, short labels below, clear of the gesture area. */
+.finance-bottom-nav {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.finance-bottom-nav a span:last-child {
+  font-size: 11px;
+  line-height: 1.15;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Leaflet needs a sane container height and touch sized controls. */
 .leaflet-container {
   height: 100%;
   width: 100%;
@@ -32,4 +185,35 @@ body {
   margin: 0.6rem 0.75rem;
   font-size: 0.8rem;
   line-height: 1.35;
+}
+
+/* Overview cards on the money home screen. */
+.finance-overview-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 1rem;
+  min-height: 120px;
+  background-color: var(--color-surface-container-lowest);
+  border: 1px solid var(--color-outline-variant);
+  border-radius: 0.75rem;
+  color: var(--color-on-surface);
+  text-decoration: none;
+}
+
+.finance-overview-card:hover {
+  background-color: var(--color-surface-container-low);
+}
+
+.finance-overview-label {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--color-on-surface-variant);
+}
+
+.finance-overview-value {
+  font-size: 2rem;
+  font-weight: 800;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
 }

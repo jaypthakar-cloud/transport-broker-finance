@@ -43,12 +43,14 @@ const TONE: Record<
 
 export function MoneyCard({
   tone,
+  label,
   amountPaise,
   hint,
   href,
   action,
 }: {
   tone: MoneyTone;
+  label?: string;
   amountPaise: number;
   hint?: ReactNode;
   href?: string;
@@ -57,7 +59,7 @@ export function MoneyCard({
   const style = TONE[tone];
   const body = (
     <div className={`h-full rounded-2xl border-2 p-4 ${style.box}`}>
-      <p className="text-sm font-semibold uppercase tracking-wide text-slate-700">{style.label}</p>
+      <p className="text-sm font-semibold uppercase tracking-wide text-slate-700">{label || style.label}</p>
       <p className={`tabular mt-2 text-3xl font-bold leading-tight sm:text-4xl ${style.amount}`}>
         {formatMoney(amountPaise)}
       </p>

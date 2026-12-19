@@ -1,70 +1,52 @@
-import Link from "next/link";
+import { cookies } from "next/headers";
 import { requireContext } from "@/lib/auth/context";
-import { logoutAction } from "@/app/auth-actions";
-import { Button } from "@/components/ui";
-import { FinanceDesktopNav, FinanceMobileNav } from "@/components/finance-nav";
+import { touchTodayUsage } from "@/lib/services/usage";
+import { FinanceHeader } from "@/components/finance-header";
+import { FinanceMobileNav, FinanceSidebar } from "@/components/finance-nav";
+import { LangProvider } from "@/components/lang-provider";
+import { getLanguageFromCookie } from "@/lib/finance/translations";
 
-export const metadata = { title: "Truck Broker Money" };
+export const metadata = { title: "HISAAB" };
 
 /**
- * Shell for the broker finance product.
+ * Shell for the finance product.
  *
- * Phones get a fixed bottom bar with five large targets. Desktops get a narrow
- * left rail. Text starts at 17px and everything remains usable with one hand.
+ * Desktop: a fixed rail on the left that never moves, a white top bar and one
+ * scrolling column. Phone: a small header, a bottom bar of five, and enough
+ * space at the bottom so nothing hides behind the bar.
+ *
+ * The language comes from the cookie, so the first paint is already in the
+ * chosen language. A tap then repaints on the client alone.
  */
 export default async function FinanceLayout({ children }: { children: React.ReactNode }) {
   const ctx = await requireContext();
 
+  // One cheap write per request: update today's usage row and the company
+  // last_seen_at. No page names, no IP, no device details, no per-click logging.
+  await touchTodayUsage(ctx);
+
+  const cookieStore = await cookies();
+  const lang = getLanguageFromCookie(cookieStore.get("app_language")?.value);
+
   return (
-    <div className="min-h-screen bg-slate-100 lg:flex">
-      <aside className="hidden w-64 shrink-0 flex-col justify-between bg-slate-900 px-4 py-6 lg:sticky lg:top-0 lg:flex lg:h-screen">
-        <div>
-          <Link href="/finance" className="block px-3">
-            <span className="block text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-300">
-              Truck Broker
-            </span>
-            <span className="block text-lg font-bold text-white">Money</span>
-          </Link>
-          <div className="mt-6">
-            <FinanceDesktopNav />
-          </div>
-        </div>
-        <div className="rounded-xl bg-slate-800/80 p-3">
-          <p className="truncate text-sm font-semibold text-white">{ctx.orgName}</p>
-          <p className="mt-0.5 truncate text-xs text-slate-400">{ctx.email}</p>
-          <form action={logoutAction} className="mt-3">
-            <Button
-              variant="ghost"
-              type="submit"
-              className="w-full justify-center !border-slate-700 !px-2 !py-2 text-sm !text-slate-200 hover:!bg-slate-700"
-            >
-              Sign out
-            </Button>
-          </form>
-        </div>
-      </aside>
+    <LangProvider initialLang={lang}>
+      <div className="finance-canvas min-h-screen lg:flex lg:h-screen lg:overflow-hidden">
+        <FinanceSidebar orgName={ctx.orgName} isOwner={ctx.role === "owner"} />
 
-      <div className="min-w-0 flex-1">
-        <header className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 lg:hidden">
-          <Link href="/finance" className="min-w-0">
-            <span className="block text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-700">
-              Truck Broker Money
-            </span>
-            <span className="block truncate text-base font-semibold text-slate-900">{ctx.orgName}</span>
-          </Link>
-          <form action={logoutAction}>
-            <Button variant="secondary" type="submit" className="min-h-11 px-4 text-sm">
-              Sign out
-            </Button>
-          </form>
-        </header>
+        <div className="flex min-w-0 flex-1 flex-col lg:h-screen lg:min-h-0">
+          <FinanceHeader
+            orgName={ctx.orgName}
+            personName={ctx.personName ?? ctx.orgName}
+            role={ctx.role}
+          />
 
-        <main className="mx-auto w-full max-w-4xl px-4 pb-28 pt-5 text-[17px] sm:px-6 lg:pb-12 lg:pt-8">
-          {children}
-        </main>
+          <main className="mx-auto w-full max-w-[1180px] flex-1 px-4 pb-28 pt-6 sm:px-6 lg:overflow-y-auto lg:pb-10 lg:pt-7">
+            {children}
+          </main>
+        </div>
+
+        <FinanceMobileNav isOwner={ctx.role === "owner"} />
       </div>
-
-      <FinanceMobileNav />
-    </div>
+    </LangProvider>
   );
 }

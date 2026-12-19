@@ -12,3 +12,15 @@ import { ForbiddenError } from "@/lib/services/errors";
 export function assertCanWrite(ctx: AppContext): void {
   if (!ctx.canWrite) throw new ForbiddenError();
 }
+
+export function assertCanManageUsers(ctx: AppContext): void {
+  if (ctx.role !== "owner") {
+    throw new ForbiddenError("Only the organisation owner can manage staff.");
+  }
+}
+
+export function assertCanManageCompany(ctx: AppContext): void {
+  if (ctx.role !== "owner") {
+    throw new ForbiddenError("Only the organisation owner can change company settings.");
+  }
+}

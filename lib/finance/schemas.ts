@@ -17,8 +17,10 @@ const optionalText = (max = 2000) =>
 export const contactRoleSchema = z.enum(["dealer", "truck_owner"]);
 
 export const contactInputSchema = z.object({
-  name: text(160),
-  phone: text(20),
+  // Nothing on this form is mandatory. The action supplies "No name" when
+  // the name is blank; the phone may be blank.
+  name: z.string().trim().max(160),
+  phone: z.string().trim().max(20),
   companyName: optionalText(160),
   address: optionalText(500),
   roles: z.array(contactRoleSchema).min(1, "Select at least one role."),
@@ -47,6 +49,8 @@ export const shipmentInputSchema = z
     goodsDescription: optionalText(500),
     loadingLocation: optionalText(200),
     deliveryLocation: optionalText(200),
+    dieselPaise: z.number().int().nonnegative().optional().nullable(),
+    returnLoad: z.enum(["empty", "booked"]).optional().nullable(),
     dealerFreightPaise: z.number().int().nonnegative(),
     truckOwnerFreightPaise: z.number().int().nonnegative(),
     dealerInitialPercent: percent.optional(),
@@ -90,9 +94,16 @@ const nullableText = (max = 2000) =>
 export const shipmentUpdateSchema = z
   .object({
     status: z.enum(["draft", "in_transit", "delivered", "completed", "cancelled"]).optional(),
+    dealerContactId: z.string().uuid().optional(),
+    truckOwnerContactId: z.string().uuid().optional(),
+    truckId: z.string().uuid().optional(),
+    referenceNumber: nullableText(60),
+    shipmentDate: z.string().date().optional(),
     goodsDescription: nullableText(500),
     loadingLocation: nullableText(200),
     deliveryLocation: nullableText(200),
+    dieselPaise: z.number().int().nonnegative().nullable().optional(),
+    returnLoad: z.enum(["empty", "booked"]).nullable().optional(),
     deliveryDate: z.string().date().nullable().optional(),
     notes: nullableText(2000),
     dealerFreightPaise: z.number().int().nonnegative().optional(),
@@ -101,10 +112,17 @@ export const shipmentUpdateSchema = z
   .refine((value) => Object.keys(value).length > 0, { message: "Nothing to update." });
 
 export const paymentInputSchema = z.object({
-  shipmentId: z.string().uuid(),
+  // A payment is saved with anything empty: no trip, no contact, no date and
+  // no amount. A blank amount arrives as 0; a blank date becomes today.
+  shipmentId: z
+    .string()
+    .uuid()
+    .optional()
+    .nullable()
+    .transform((value) => value ?? null),
   direction: z.enum(["money_in", "money_out"]),
-  amountPaise: z.number().int().positive("Enter an amount greater than zero."),
-  paymentDate: z.string().date().optional(),
+  amountPaise: z.number().int().nonnegative().default(0),
+  paymentDate: z.string().date().optional().nullable(),
   paymentMethod: optionalText(40),
   referenceNumber: optionalText(80),
   notes: optionalText(1000),

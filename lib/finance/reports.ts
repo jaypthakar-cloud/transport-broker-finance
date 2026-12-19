@@ -7,6 +7,7 @@
  * calculated and returned separately — never netted into one number.
  */
 
+import { cache } from "react";
 import { withUserContext } from "@/lib/db/connection";
 import type { AppContext } from "@/lib/auth/context";
 import { dateOnlyRequired } from "@/lib/db/map";
@@ -65,7 +66,8 @@ export async function outstanding(
 
   return withUserContext(ctx.userId, async (sql) => {
     const result = await sql.query(
-      `select s.id as shipment_id, s.reference_number, s.shipment_date, s.status,
+      `select s.id as shipment_id, s.reference_number, s.shipment_date, s.status, s.diesel_paise,
+              s.dealer_freight_paise, s.truck_owner_freight_paise,
               c.id as contact_id, c.name as contact_name, c.phone as contact_phone,
               c.company_name,
               ${agreed} as agreed_paise,
@@ -103,6 +105,48 @@ export async function outstandingPayables(
   options: OutstandingOptions = {},
 ): Promise<OutstandingRow[]> {
   return outstanding(ctx, "pay", options);
+}
+
+export interface MoneyPersonBalance {
+  contactId: string;
+  name: string;
+  side: "receive" | "pay";
+  amountPaise: number;
+}
+
+/** Outstanding money grouped by the person who owes it or is owed it. */
+export async function moneyPeople(ctx: AppContext): Promise<MoneyPersonBalance[]> {
+  return withUserContext(ctx.userId, async (sql) => {
+    const result = await sql.query(
+      `select contact_id, contact_name, side, sum(amount_paise) as amount_paise
+       from (
+         select d.id as contact_id, d.name as contact_name, 'receive' as side,
+                bal.dealer_outstanding_paise as amount_paise
+         from shipments s
+         join contacts d on d.id = s.dealer_contact_id and d.broker_id = s.broker_id
+         cross join lateral app.shipment_balance(s.id) bal
+         where s.broker_id = $1 and s.status <> 'cancelled'
+         union all
+         select o.id as contact_id, o.name as contact_name, 'pay' as side,
+                bal.truck_owner_outstanding_paise as amount_paise
+         from shipments s
+         join contacts o on o.id = s.truck_owner_contact_id and o.broker_id = s.broker_id
+         cross join lateral app.shipment_balance(s.id) bal
+         where s.broker_id = $1 and s.status <> 'cancelled'
+       ) balances
+       where amount_paise > 0
+       group by contact_id, contact_name, side
+       having sum(amount_paise) > 0
+       order by side, contact_name`,
+      [ctx.orgId],
+    );
+    return result.rows.map((row) => ({
+      contactId: String(row.contact_id),
+      name: String(row.contact_name),
+      side: String(row.side) as MoneyPersonBalance["side"],
+      amountPaise: Number(row.amount_paise),
+    }));
+  });
 }
 
 export interface ContactShipment extends Shipment {
@@ -321,5 +365,177 @@ export async function dashboardSummary(ctx: AppContext): Promise<DashboardSummar
         truckOwnerOutstandingPaise: Number(row.truck_owner_outstanding_paise),
       })),
     };
+  });
+}
+
+export interface HomePerson {
+  id: string;
+  name: string;
+  amountPaise: number;
+}
+
+export interface HomeOverview {
+  receivablePaise: number;
+  payablePaise: number;
+  /** Top people who owe money, largest first. */
+  receivablePeople: HomePerson[];
+  /** Top people to pay, largest first, never a name already shown above. */
+  payablePeople: HomePerson[];
+}
+
+const PEOPLE_LIMIT = 3;
+
+/**
+ * Everything the home screen shows, in one transaction: two totals and the few
+ * people behind them. No name or number appears twice on that page.
+ */
+export const homeOverview = cache(async (ctx: AppContext): Promise<HomeOverview> => {
+  // One statement: two totals and the few people behind them. One round trip
+  // to a remote database instead of four.
+  return withUserContext(ctx.userId, async (sql) => {
+    const result = await sql.query(
+      `with bal as (
+         select s.dealer_contact_id, s.truck_owner_contact_id,
+                b.dealer_outstanding_paise as dealer_paise,
+                b.truck_owner_outstanding_paise as owner_paise
+         from shipments s
+         cross join lateral app.shipment_balance(s.id) b
+         where s.broker_id = $1 and s.status <> 'cancelled'
+       )
+       select
+         (select coalesce(sum(dealer_paise) filter (where dealer_paise > 0), 0) from bal) as receivable,
+         (select coalesce(sum(owner_paise) filter (where owner_paise > 0), 0) from bal) as payable,
+         (select coalesce(json_agg(p), '[]'::json) from (
+            select c.id, c.name, sum(b.dealer_paise) as amount
+            from bal b
+            join contacts c on c.id = b.dealer_contact_id and c.broker_id = $1
+            where b.dealer_paise > 0
+            group by c.id, c.name
+            order by amount desc
+            limit $2
+          ) p) as receivable_people,
+         (select coalesce(json_agg(p), '[]'::json) from (
+            select c.id, c.name, sum(b.owner_paise) as amount
+            from bal b
+            join contacts c on c.id = b.truck_owner_contact_id and c.broker_id = $1
+            where b.owner_paise > 0
+            group by c.id, c.name
+            order by amount desc
+            limit $2
+          ) p) as payable_people`,
+      [ctx.orgId, PEOPLE_LIMIT + 2],
+    );
+
+    const row = result.rows[0] ?? {};
+    const toPeople = (value: unknown): HomePerson[] =>
+      (Array.isArray(value) ? value : []).map((person) => ({
+        id: String((person as Record<string, unknown>).id),
+        name: String((person as Record<string, unknown>).name),
+        amountPaise: Number((person as Record<string, unknown>).amount ?? 0),
+      }));
+
+    const receivablePeople = toPeople(row.receivable_people).slice(0, PEOPLE_LIMIT);
+    const seen = new Set(receivablePeople.map((person) => person.name));
+    const payablePeople = toPeople(row.payable_people)
+      .filter((person) => !seen.has(person.name))
+      .slice(0, PEOPLE_LIMIT);
+
+    return {
+      receivablePaise: Number(row.receivable ?? 0),
+      payablePaise: Number(row.payable ?? 0),
+      receivablePeople,
+      payablePeople,
+    };
+  });
+});
+
+export interface OwnerBalance {
+  id: string;
+  name: string;
+  phone: string;
+  receivablePaise: number;
+  payablePaise: number;
+  /** Money already paid to this owner. */
+  paidPaise: number;
+}
+
+/**
+ * Every truck owner with both balances, in one query. Replaces the old
+ * one-request-per-owner loop that made the owners page slow.
+ */
+export const ownerBalances = cache(async (ctx: AppContext): Promise<OwnerBalance[]> => {
+  return withUserContext(ctx.userId, async (sql) => {
+    const result = await sql.query(
+      `select c.id, c.name, c.phone,
+              coalesce(sum(case when s.dealer_contact_id = c.id then bal.dealer_outstanding_paise else 0 end), 0) as receivable,
+              coalesce(sum(case when s.truck_owner_contact_id = c.id then bal.truck_owner_outstanding_paise else 0 end), 0) as payable,
+              coalesce(sum(case when s.truck_owner_contact_id = c.id then bal.truck_owner_paid_paise else 0 end), 0) as paid
+       from contacts c
+       left join shipments s
+         on s.broker_id = c.broker_id
+        and s.status <> 'cancelled'
+        and (s.dealer_contact_id = c.id or s.truck_owner_contact_id = c.id)
+       left join lateral app.shipment_balance(s.id) bal on true
+       where c.broker_id = $1 and 'truck_owner' = any(c.roles::text[])
+       group by c.id, c.name, c.phone
+       order by c.name`,
+      [ctx.orgId],
+    );
+    return result.rows.map((row) => ({
+      id: String(row.id),
+      name: String(row.name),
+      phone: String(row.phone ?? ""),
+      receivablePaise: Number(row.receivable ?? 0),
+      payablePaise: Number(row.payable ?? 0),
+      paidPaise: Number(row.paid ?? 0),
+    }));
+  });
+});
+
+export interface DealerBalance {
+  id: string;
+  name: string;
+  phone: string;
+  receivablePaise: number;
+  /** Money already received from this dealer. */
+  receivedPaise: number;
+}
+
+/** Every dealer with the money still owed, in one query. */
+export const dealerBalances = cache(async (ctx: AppContext): Promise<DealerBalance[]> => {
+  return withUserContext(ctx.userId, async (sql) => {
+    const result = await sql.query(
+      `select c.id, c.name, c.phone,
+              coalesce(sum(case when s.dealer_contact_id = c.id then bal.dealer_outstanding_paise else 0 end), 0) as receivable,
+              coalesce(sum(case when s.dealer_contact_id = c.id then bal.dealer_received_paise else 0 end), 0) as received
+       from contacts c
+       left join shipments s
+         on s.broker_id = c.broker_id
+        and s.status <> 'cancelled'
+        and s.dealer_contact_id = c.id
+       left join lateral app.shipment_balance(s.id) bal on true
+       where c.broker_id = $1 and 'dealer' = any(c.roles::text[])
+       group by c.id, c.name, c.phone
+       order by c.name`,
+      [ctx.orgId],
+    );
+    return result.rows.map((row) => ({
+      id: String(row.id),
+      name: String(row.name),
+      phone: String(row.phone ?? ""),
+      receivablePaise: Number(row.receivable ?? 0),
+      receivedPaise: Number(row.received ?? 0),
+    }));
+  });
+});
+
+/** True when this company has at least one trip. Drives the start-here card. */
+export async function hasAnyShipment(ctx: AppContext): Promise<boolean> {
+  return withUserContext(ctx.userId, async (sql) => {
+    const result = await sql.query<{ n: number }>(
+      `select count(*)::int as n from shipments where broker_id = $1`,
+      [ctx.orgId],
+    );
+    return Number(result.rows[0]?.n ?? 0) > 0;
   });
 }

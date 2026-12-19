@@ -1,5 +1,5 @@
 /**
- * Display formatting: Indian number grouping, INR, litres, kilometres, IST
+ * Display formatting: Indian number grouping, INR, kilometres, IST
  * timestamps. Client-safe — no server imports.
  */
 
@@ -21,19 +21,9 @@ export function formatCurrency(value: number | null | undefined, digits = 0): st
   })}`;
 }
 
-export function formatLitres(value: number | null | undefined, digits = 1): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-  return `${formatNumber(value, digits)} L`;
-}
-
 export function formatKm(value: number | null | undefined, digits = 0): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
   return `${formatNumber(value, digits)} km`;
-}
-
-export function formatKmpl(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-  return `${formatNumber(value, 2)} km/l`;
 }
 
 export function formatPercent(value: number | null | undefined, digits = 1): string {
@@ -42,17 +32,15 @@ export function formatPercent(value: number | null | undefined, digits = 1): str
   return `${sign}${formatNumber(value, digits)}%`;
 }
 
-export function formatSignedLitres(value: number | null | undefined, digits = 1): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-  const sign = value > 0 ? "+" : "";
-  return `${sign}${formatNumber(value, digits)} L`;
+function dateLocale(lang?: string): string {
+  return lang === "hi" ? "hi-IN" : lang === "gu" ? "gu-IN" : "en-IN";
 }
 
-export function formatDateTime(value: string | Date | null | undefined): string {
+export function formatDateTime(value: string | Date | null | undefined, lang?: string): string {
   if (!value) return "—";
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleString("en-IN", {
+  return date.toLocaleString(dateLocale(lang), {
     timeZone: IST,
     day: "2-digit",
     month: "short",
@@ -62,11 +50,11 @@ export function formatDateTime(value: string | Date | null | undefined): string 
   });
 }
 
-export function formatDate(value: string | Date | null | undefined): string {
+export function formatDate(value: string | Date | null | undefined, lang?: string): string {
   if (!value) return "—";
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleDateString("en-IN", {
+  return date.toLocaleDateString(dateLocale(lang), {
     timeZone: IST,
     day: "2-digit",
     month: "short",

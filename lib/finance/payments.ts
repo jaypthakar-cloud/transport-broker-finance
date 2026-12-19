@@ -17,17 +17,18 @@ import { NotFoundError, UserFacingError } from "@/lib/services/errors";
 import { clampPage, pageOf, PAGE_LIMITS, type Page, type PageParams } from "./pagination";
 import { z } from "zod";
 import { assertCanWrite } from "./access";
+import { todayIso } from "@/lib/format";
 
 const TRANSACTION_SELECT = `
   select t.*, s.reference_number as shipment_reference, c.name as contact_name,
          exists(select 1 from transactions r where r.reverses_transaction_id = t.id) as is_reversed
   from transactions t
-  join shipments s on s.id = t.shipment_id and s.broker_id = t.broker_id
-  join contacts c on c.id = t.contact_id and c.broker_id = t.broker_id
+  left join shipments s on s.id = t.shipment_id and s.broker_id = t.broker_id
+  left join contacts c on c.id = t.contact_id and c.broker_id = t.broker_id
 `;
 
 export interface PaymentInput {
-  shipmentId: string;
+  shipmentId?: string | null;
   direction: PaymentDirection;
   amountPaise: number;
   paymentDate?: string;
@@ -48,21 +49,26 @@ export async function recordPayment(ctx: AppContext, input: PaymentInput): Promi
   const parsed = paymentInputSchema.parse(input);
 
   return withUserContext(ctx.userId, async (sql) => {
-    const shipment = await sql.query(
-      `select dealer_contact_id, truck_owner_contact_id, status
-       from shipments where broker_id = $1 and id = $2`,
-      [ctx.orgId, parsed.shipmentId],
-    );
-    if (shipment.rows.length === 0) throw new NotFoundError("Shipment");
-    const row = shipment.rows[0];
-    if (row.status === "cancelled") {
-      throw new UserFacingError("You cannot record a payment on a cancelled shipment.");
-    }
+    const shipmentId = parsed.shipmentId ?? null;
+    let contactId: string | null = null;
 
-    const contactId =
-      parsed.direction === "money_in"
-        ? String(row.dealer_contact_id)
-        : String(row.truck_owner_contact_id);
+    // A payment may be saved without a trip. Only a chosen trip is checked.
+    if (shipmentId) {
+      const shipment = await sql.query(
+        `select dealer_contact_id, truck_owner_contact_id, status
+         from shipments where broker_id = $1 and id = $2`,
+        [ctx.orgId, shipmentId],
+      );
+      if (shipment.rows.length === 0) throw new NotFoundError("Shipment");
+      const row = shipment.rows[0];
+      if (row.status === "cancelled") {
+        throw new UserFacingError("You cannot record a payment on a cancelled shipment.");
+      }
+      contactId =
+        parsed.direction === "money_in"
+          ? String(row.dealer_contact_id)
+          : String(row.truck_owner_contact_id);
+    }
 
     // Serialise identical submissions, then return the original if it exists.
     // This is checked BEFORE the overpayment trigger runs: a retry of the payment
@@ -94,12 +100,12 @@ export async function recordPayment(ctx: AppContext, input: PaymentInput): Promi
          ) returning id`,
         [
           ctx.orgId,
-          parsed.shipmentId,
+          shipmentId,
           contactId,
           parsed.direction,
           parsed.kind ?? "payment",
           parsed.amountPaise,
-          parsed.paymentDate ?? null,
+          parsed.paymentDate ?? todayIso(),
           parsed.paymentMethod ?? null,
           parsed.referenceNumber ?? null,
           parsed.notes ?? null,
@@ -128,7 +134,7 @@ export async function recordPayment(ctx: AppContext, input: PaymentInput): Promi
 
     const id = String(result.rows[0].id);
     await audit(sql, ctx, "transaction.recorded", "transaction", id, {
-      shipmentId: parsed.shipmentId,
+      shipmentId,
       direction: parsed.direction,
       amountPaise: parsed.amountPaise,
       kind: parsed.kind ?? "payment",
@@ -191,7 +197,7 @@ export async function reverseTransaction(
         `insert into transactions (
            broker_id, shipment_id, contact_id, direction, kind, amount_paise,
            payment_date, notes, idempotency_key, reverses_transaction_id, created_by
-         ) values ($1, $2, $3, $4, 'reversal', $5, current_date, $6, $7, $8, $9)
+         ) values ($1, $2, $3, $4, 'reversal', $5, $10::date, $6, $7, $8, $9)
          returning id`,
         [
           ctx.orgId,
@@ -203,6 +209,7 @@ export async function reverseTransaction(
           `reversal:${transactionId}`,
           transactionId,
           ctx.userId,
+          todayIso(),
         ],
       );
     } catch (error) {
@@ -272,8 +279,8 @@ export async function listTransactionsPage(
               exists(select 1 from transactions r where r.reverses_transaction_id = t.id) as is_reversed,
               count(*) over() as total_count
        from transactions t
-       join shipments s on s.id = t.shipment_id and s.broker_id = t.broker_id
-       join contacts c on c.id = t.contact_id and c.broker_id = t.broker_id
+       left join shipments s on s.id = t.shipment_id and s.broker_id = t.broker_id
+       left join contacts c on c.id = t.contact_id and c.broker_id = t.broker_id
        where t.broker_id = $1
          and ($2::uuid is null or t.shipment_id = $2)
          and ($3::uuid is null or t.contact_id = $3)
@@ -284,5 +291,25 @@ export async function listTransactionsPage(
     );
     const total = result.rows.length > 0 ? Number(result.rows[0].total_count) : 0;
     return pageOf(result.rows.map(mapTransaction), total, limit, offset);
+  });
+}
+
+/** Total valid money received and paid, across all pages of history. */
+export async function paymentTotals(
+  ctx: AppContext,
+): Promise<{ receivedPaise: number; paidPaise: number }> {
+  return withUserContext(ctx.userId, async (sql) => {
+    const result = await sql.query(
+      `select
+         coalesce(sum(case when t.direction = 'money_in' then t.amount_paise else 0 end), 0) as received,
+         coalesce(sum(case when t.direction = 'money_out' then t.amount_paise else 0 end), 0) as paid
+       from transactions t
+       where t.broker_id = $1
+         and t.kind in ('payment', 'adjustment')
+         and not exists (select 1 from transactions r where r.reverses_transaction_id = t.id)`,
+      [ctx.orgId],
+    );
+    const row = (result.rows[0] ?? {}) as { received?: string | number; paid?: string | number };
+    return { receivedPaise: Number(row.received ?? 0), paidPaise: Number(row.paid ?? 0) };
   });
 }

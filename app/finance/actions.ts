@@ -1,22 +1,13 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
 import { requireWritable } from "@/lib/auth/context";
 import { registerBroker } from "@/lib/finance/brokers";
 import { getOrganization, updateOrganization } from "@/lib/services/organization";
+import { createTranslator, getLanguageFromCookie } from "@/lib/finance/translations";
 import { messageFor } from "@/lib/action-utils";
-
-const setupSchema = z.object({
-  businessName: z
-    .string()
-    .trim()
-    .min(2, "Enter the business name.")
-    .max(120, "Business name is too long."),
-  ownerName: z.string().trim().min(2, "Enter the owner's name.").max(160, "Name is too long."),
-  phone: z.string().trim().min(1, "Enter the phone number."),
-});
 
 /** Keep the last 10 digits so "+91 98765 43210" and "9876543210" both work. */
 function phoneDigits(value: string): string {
@@ -36,22 +27,32 @@ function field(formData: FormData, name: string): string {
  * profile. Both are existing backend features; no schema or rule is changed.
  */
 export async function saveBusinessAction(formData: FormData) {
-  const parsed = setupSchema.safeParse({
-    businessName: field(formData, "businessName"),
-    ownerName: field(formData, "ownerName"),
-    phone: field(formData, "phone"),
-  });
+  const cookieStore = await cookies();
+  const lang = getLanguageFromCookie(cookieStore.get("app_language")?.value);
+  const { t } = createTranslator(lang);
+  const businessName = field(formData, "businessName").trim();
+  const ownerName = field(formData, "ownerName").trim();
+  const phoneRaw = field(formData, "phone").trim();
 
-  if (!parsed.success) {
-    const message = parsed.error.issues[0]?.message ?? "Check the details.";
-    redirect(`/finance/start?error=${encodeURIComponent(message)}`);
+  if (businessName.length < 2) {
+    redirect(`/finance/start?error=${encodeURIComponent(t("setup_error_business_name"))}`);
+  }
+  if (businessName.length > 120) {
+    redirect(`/finance/start?error=${encodeURIComponent(t("setup_error_business_long"))}`);
+  }
+  if (ownerName.length < 2) {
+    redirect(`/finance/start?error=${encodeURIComponent(t("setup_error_owner_name"))}`);
+  }
+  if (ownerName.length > 160) {
+    redirect(`/finance/start?error=${encodeURIComponent(t("setup_error_owner_long"))}`);
+  }
+  if (phoneRaw.length < 1) {
+    redirect(`/finance/start?error=${encodeURIComponent(t("setup_error_phone_required"))}`);
   }
 
-  const phone = phoneDigits(parsed.data.phone);
+  const phone = phoneDigits(phoneRaw);
   if (!/^[6-9]\d{9}$/.test(phone)) {
-    redirect(
-      `/finance/start?error=${encodeURIComponent("Enter a 10 digit mobile number.")}`,
-    );
+    redirect(`/finance/start?error=${encodeURIComponent(t("setup_error_phone_invalid"))}`);
   }
 
   const ctx = await requireWritable();
@@ -59,11 +60,11 @@ export async function saveBusinessAction(formData: FormData) {
 
   try {
     const organization = await getOrganization(ctx);
-    const nextName = parsed.data.businessName;
+    const nextName = businessName;
 
     if (organization.name !== nextName) {
       if (ctx.role !== "owner") {
-        throw new Error("Only the owner can change the business name.");
+        throw new Error("owner_business_only");
       }
       // The existing service replaces every column, so pass the current values
       // back unchanged. This screen must not erase GSTIN, city or state.
@@ -77,9 +78,9 @@ export async function saveBusinessAction(formData: FormData) {
       });
     }
 
-    await registerBroker(ctx, { ownerName: parsed.data.ownerName, phone });
+    await registerBroker(ctx, { ownerName, phone });
   } catch (caught) {
-    error = messageFor(caught);
+    error = messageFor(caught, lang);
   }
 
   if (error) {
@@ -88,5 +89,5 @@ export async function saveBusinessAction(formData: FormData) {
 
   revalidatePath("/finance");
   revalidatePath("/finance/start");
-  redirect("/finance?ok=Your business is ready.");
+  redirect(`/finance?ok=${encodeURIComponent("Your business is ready.")}`);
 }

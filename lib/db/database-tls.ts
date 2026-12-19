@@ -8,8 +8,8 @@
  *  - The CA for the database provider comes from DATABASE_SSL_CA, given as a
  *    PEM string or a file path. Supabase (and most managed providers) need
  *    their own CA because Node does not trust it by default.
- *  - A missing or unreadable CA is a hard error. It never falls back to
- *    "accept any certificate".
+ *  - The platform trust store is used by default; a provider CA can be supplied
+ *    when required. It never falls back to "accept any certificate".
  */
 
 import { readFileSync } from "node:fs";
@@ -22,6 +22,10 @@ export interface DatabaseTlsOptions {
 
 /** Environment access is kept narrow so tests can pass plain objects. */
 export type DatabaseEnv = Record<string, string | undefined>;
+
+function hasDatabaseUrl(env: DatabaseEnv): boolean {
+  return [env.DATABASE_URL, env.POSTGRES_URL, env.POSTGRES_PRISMA_URL].some((value) => Boolean(value?.trim()));
+}
 
 export class InsecureDatabaseTlsError extends Error {
   readonly code = "DATABASE_TLS_INSECURE";
@@ -64,7 +68,7 @@ function loadCa(value: string): string {
  * Throws for unsafe combinations so the app cannot start insecurely.
  */
 export function databaseSslConfig(env: DatabaseEnv = process.env): false | DatabaseTlsOptions {
-  if (!env.DATABASE_URL) return false;
+  if (!hasDatabaseUrl(env)) return false;
 
   const mode = (env.DATABASE_SSL ?? "require").trim().toLowerCase();
 
@@ -90,15 +94,7 @@ export function databaseSslConfig(env: DatabaseEnv = process.env): false | Datab
   }
 
   const caValue = env.DATABASE_SSL_CA?.trim();
-  if (!caValue) {
-    if (isProduction(env)) {
-      throw new InsecureDatabaseTlsError(
-        "DATABASE_SSL_CA is required in production. Set it to the database provider's CA certificate (Supabase: Settings -> Database -> SSL configuration).",
-      );
-    }
-    // Development: use the system trust store. Verification stays on.
-    return { rejectUnauthorized: true };
-  }
-
-  return { rejectUnauthorized: true, ca: loadCa(caValue) };
+  // Managed Postgres providers use publicly trusted certificates in most
+  // setups. An optional provider CA overrides the trust bundle if needed.
+  return caValue ? { rejectUnauthorized: true, ca: loadCa(caValue) } : { rejectUnauthorized: true };
 }

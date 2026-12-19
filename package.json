@@ -1,18 +1,17 @@
 {
-  "name": "fleet-fuel-intelligence",
+  "name": "hisaab",
   "version": "0.1.0",
   "private": true,
-  "description": "Fuel intelligence and fleet monitoring platform for truck brokers and fleet owners",
+  "description": "HISAAB - truck broker money: who owes you, whom you owe, in one screen",
   "scripts": {
-    "dev": "next dev --hostname 127.0.0.1 --port 3000",
+    "dev": "next dev",
     "build": "next build",
     "start": "next start --hostname 127.0.0.1 --port 3000",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:pg": "vitest run lib/finance/__tests__/postgres-concurrency.test.ts",
-    "seed": "tsx scripts/seed.ts",
-    "db:reset": "rm -rf .data/pglite && tsx scripts/seed.ts"
+    "db:migrate:remote": "tsx scripts/migrate-remote.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.2.17",
@@ -20,6 +19,7 @@
     "@supabase/supabase-js": "^2.45.4",
     "leaflet": "^1.9.4",
     "next": "^15.1.0",
+    "pdfkit": "^0.21.0",
     "pg": "^8.13.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
@@ -27,9 +27,11 @@
     "zod": "^3.24.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/postcss": "^4.0.0",
     "@types/leaflet": "^1.9.15",
     "@types/node": "^22.10.2",
+    "@types/pdfkit": "^0.17.7",
     "@types/pg": "^8.11.10",
     "@types/react": "^19.0.2",
     "@types/react-dom": "^19.0.2",

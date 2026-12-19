@@ -11,7 +11,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { withSystemTransaction } from "@/lib/db/connection";
+import { systemSql, withSystemTransaction } from "@/lib/db/connection";
 
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
 
@@ -43,13 +43,13 @@ export async function createSession(
 /** True only when the row exists, belongs to this user and has not expired. */
 export async function isSessionActive(sessionId: string, userId: string): Promise<boolean> {
   if (!sessionId || !userId) return false;
-  return withSystemTransaction(async (sql) => {
-    const result = await sql.query<{ active: boolean }>(
-      "select true as active from auth.sessions where id = $1 and user_id = $2 and expires_at > now()",
-      [sessionId, userId],
-    );
-    return result.rows.length > 0;
-  });
+  // One read needs no transaction: one round trip instead of three.
+  const sql = await systemSql();
+  const result = await sql.query<{ active: boolean }>(
+    "select true as active from auth.sessions where id = $1 and user_id = $2 and expires_at > now()",
+    [sessionId, userId],
+  );
+  return result.rows.length > 0;
 }
 
 /** Sign-out for one device. Returns true when a row was removed. */

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createSupabaseAuthClient, googleAuthEnabled } from "@/lib/auth/supabase-server";
-import { bootstrapUser } from "@/lib/auth/provider";
+import { bootstrapUser, recordSuccessfulSignIn } from "@/lib/auth/provider";
 import { withSystemTransaction } from "@/lib/db/connection";
 
 export const dynamic = "force-dynamic";
@@ -54,7 +54,9 @@ export async function GET(request: Request) {
     return loginError(request, "Your account signed in, but the business profile could not be created.");
   }
 
-  return NextResponse.redirect(new URL("/overview", siteOrigin(request)));
+  await recordSuccessfulSignIn(email, user.id);
+
+  return NextResponse.redirect(new URL("/finance", siteOrigin(request)));
 }
 
 function firstText(...values: unknown[]): string | null {
@@ -65,8 +67,8 @@ function firstText(...values: unknown[]): string | null {
 }
 
 function siteOrigin(request: Request): string {
-  const configured = process.env.NEXT_PUBLIC_SITE_URL;
-  if (configured) return configured.replace(/\/+$/, "");
+  // Auth redirects must return to the host the user opened, even if an old
+  // deployment URL remains in NEXT_PUBLIC_SITE_URL.
   return new URL(request.url).origin;
 }
 
