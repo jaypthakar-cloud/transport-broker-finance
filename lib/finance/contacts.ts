@@ -12,7 +12,7 @@ import { mapContact } from "./map";
 import { contactInputSchema, contactRoleSchema, contactUpdateSchema } from "./schemas";
 import type { Contact, ContactRole } from "./types";
 import { clampPage, pageOf, PAGE_LIMITS, type Page, type PageParams } from "./pagination";
-import { audit, requireBrokerRow } from "./brokers";
+import { audit, ensureBrokerRow } from "./brokers";
 import { NotFoundError, UserFacingError } from "@/lib/services/errors";
 import { assertCanWrite } from "./access";
 
@@ -41,7 +41,38 @@ export async function createContact(ctx: AppContext, input: ContactInput): Promi
   assertCanWrite(ctx);
   const parsed = contactInputSchema.parse(input);
   return withUserContext(ctx.userId, async (sql) => {
-    await requireBrokerRow(sql, ctx.orgId);
+    await ensureBrokerRow(sql, ctx);
+
+    // The same phone number is the same person. Reuse that row and add the new
+    // role instead of making a second contact with the same name and number.
+    const existing = await sql.query(
+      `select id from contacts
+       where broker_id = $1 and app.normalize_phone($2) <> ''
+         and app.normalize_phone(phone) = app.normalize_phone($2)
+       limit 1`,
+      [ctx.orgId, parsed.phone],
+    );
+    if (existing.rows.length > 0) {
+      const contactId = String(existing.rows[0].id);
+      for (const role of parsed.roles) {
+        await ensureContactRole(sql, ctx, contactId, role);
+      }
+      const reused = await sql.query(
+        `update contacts set
+           company_name = coalesce(company_name, $3),
+           address = coalesce(address, $4)
+         where broker_id = $1 and id = $2
+         returning *`,
+        [ctx.orgId, contactId, parsed.companyName ?? null, parsed.address ?? null],
+      );
+      const contact = mapContact(reused.rows[0]);
+      await audit(sql, ctx, "contact.reused", "contact", contactId, {
+        name: contact.name,
+        roles: contact.roles,
+      });
+      return contact;
+    }
+
     const result = await sql.query(
       `insert into contacts (broker_id, name, phone, company_name, address, roles, notes)
        values ($1, $2, $3, $4, $5, $6::contact_role[], $7)

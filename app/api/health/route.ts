@@ -5,16 +5,14 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     const sql = await systemSql();
-    const result = await sql.query<{ now: Date }>("select now() as now");
+    await sql.query("select 1");
     return Response.json({
       status: "ok",
-      database: isLocalDatabase() ? "embedded-postgres" : "postgres",
-      databaseTime: result.rows[0]?.now ?? null,
-      checkedAt: new Date().toISOString(),
+      database: isLocalDatabase() ? "local" : "postgres",
     });
   } catch (error) {
     return Response.json(
-      { status: "error", message: (error as Error).message },
+      { status: "error" },
       { status: 503 },
     );
   }

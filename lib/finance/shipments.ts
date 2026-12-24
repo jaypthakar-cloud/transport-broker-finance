@@ -18,11 +18,12 @@ import {
   shipmentStatusSchema,
   shipmentUpdateSchema,
 } from "./schemas";
-import type { MilestoneStatus, PaymentMilestone, Shipment, ShipmentDetail, ShipmentStatus } from "./types";
-import { audit, requireBrokerRow } from "./brokers";
+import type { MilestoneStatus, PaymentMilestone, ReturnLoad, Shipment, ShipmentDetail, ShipmentStatus } from "./types";
+import { audit, ensureBrokerRow } from "./brokers";
 import { ensureContactRole } from "./contacts";
 import { NotFoundError, UserFacingError } from "@/lib/services/errors";
 import { clampPage, pageOf, PAGE_LIMITS, type Page, type PageParams } from "./pagination";
+import { todayIso } from "@/lib/format";
 import { z } from "zod";
 import { assertCanWrite } from "./access";
 
@@ -36,6 +37,20 @@ const SHIPMENT_SELECT = `
   join contacts o on o.id = s.truck_owner_contact_id and o.broker_id = s.broker_id
   join trucks t on t.id = s.truck_id and t.broker_id = s.broker_id
 `;
+
+/** Balance columns from the lateral join. Without them the list shows zero balances. */
+const BALANCE_COLUMNS = `
+  bal.dealer_received_paise, bal.truck_owner_paid_paise,
+  bal.dealer_outstanding_paise, bal.truck_owner_outstanding_paise,
+  bal.gross_difference_paise,
+  bal.dealer_initial_paise, bal.dealer_remaining_paise,
+  bal.truck_owner_initial_paise, bal.truck_owner_remaining_paise`;
+
+/** Shipment select with the balance columns added to the select list. */
+const SHIPMENT_SELECT_BALANCED = SHIPMENT_SELECT.replace(
+  "select s.*,",
+  `select s.*,${BALANCE_COLUMNS},`,
+);
 
 const TRANSACTION_SELECT = `
   select t.*, s.reference_number as shipment_reference, c.name as contact_name,
@@ -53,6 +68,8 @@ export interface ShipmentInput {
   goodsDescription?: string | null;
   loadingLocation?: string | null;
   deliveryLocation?: string | null;
+  dieselPaise?: number | null;
+  returnLoad?: ReturnLoad | null;
   dealerFreightPaise: number;
   truckOwnerFreightPaise: number;
   dealerInitialPercent?: number;
@@ -69,6 +86,7 @@ export interface ShipmentListOptions {
   status?: ShipmentStatus;
   contactId?: string;
   q?: string;
+  period?: string;
   limit?: number;
 }
 
@@ -87,7 +105,7 @@ export async function createShipment(ctx: AppContext, input: ShipmentInput): Pro
   );
 
   return withUserContext(ctx.userId, async (sql) => {
-    await requireBrokerRow(sql, ctx.orgId);
+    await ensureBrokerRow(sql, ctx);
 
     const dealer = await sql.query(`select id from contacts where broker_id = $1 and id = $2`, [
       ctx.orgId,
@@ -110,13 +128,15 @@ export async function createShipment(ctx: AppContext, input: ShipmentInput): Pro
         `insert into shipments (
            broker_id, reference_number, dealer_contact_id, truck_owner_contact_id, truck_id,
            goods_description, loading_location, delivery_location,
+           diesel_paise, return_load,
            dealer_freight_paise, truck_owner_freight_paise,
            dealer_initial_percent, dealer_remaining_percent,
            truck_owner_initial_percent, truck_owner_remaining_percent,
            status, shipment_date, delivery_date, notes, created_by
          ) values (
            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-           $11, $12, $13, $14, $15, coalesce($16::date, current_date), $17, $18, $19
+           $11, $12, $13, $14, $15, $16, $17,
+           coalesce($18::date, current_date), $19, $20, $21
          ) returning id`,
         [
           ctx.orgId,
@@ -127,6 +147,8 @@ export async function createShipment(ctx: AppContext, input: ShipmentInput): Pro
           parsed.goodsDescription ?? null,
           parsed.loadingLocation ?? null,
           parsed.deliveryLocation ?? null,
+          parsed.dieselPaise ?? null,
+          parsed.returnLoad ?? null,
           parsed.dealerFreightPaise,
           parsed.truckOwnerFreightPaise,
           dealerSplit.initialPercent,
@@ -134,7 +156,7 @@ export async function createShipment(ctx: AppContext, input: ShipmentInput): Pro
           ownerSplit.initialPercent,
           ownerSplit.remainingPercent,
           parsed.status ?? "in_transit",
-          parsed.shipmentDate ?? null,
+          parsed.shipmentDate ?? todayIso(),
           parsed.deliveryDate ?? null,
           parsed.notes ?? null,
           ctx.userId,
@@ -175,13 +197,16 @@ export async function listShipments(
 
   return withUserContext(ctx.userId, async (sql) => {
     const result = await sql.query(
-      `${SHIPMENT_SELECT}
+      `${SHIPMENT_SELECT_BALANCED}
        cross join lateral app.shipment_balance(s.id) bal
        where s.broker_id = $1
          and ($2::text is null or s.status = $2::shipment_status)
          and ($3::uuid is null or s.dealer_contact_id = $3 or s.truck_owner_contact_id = $3)
          and ($4 = '' or s.reference_number ilike '%' || $4 || '%'
               or d.name ilike '%' || $4 || '%' or o.name ilike '%' || $4 || '%'
+              or s.goods_description ilike '%' || $4 || '%'
+              or s.loading_location ilike '%' || $4 || '%'
+              or s.delivery_location ilike '%' || $4 || '%'
               or t.registration_normalized like '%' || upper(regexp_replace($4, '[^A-Za-z0-9]', '', 'g')) || '%')
        order by s.shipment_date desc, s.created_at desc
        limit $5`,
@@ -206,21 +231,26 @@ export async function listShipmentsPage(
   const status = options.status ? shipmentStatusSchema.parse(options.status) : null;
   const q = (options.q ?? "").trim();
   const contactId = z.string().uuid().optional().parse(options.contactId);
+  const monthOnly = options.period === "month";
   const { limit, offset } = clampPage(options, PAGE_LIMITS.shipments);
 
   return withUserContext(ctx.userId, async (sql) => {
     const result = await sql.query(
-      `${SHIPMENT_SELECT.replace("from shipments s", ", count(*) over() as total_count from shipments s")}
+      `${SHIPMENT_SELECT_BALANCED.replace("from shipments s", ", count(*) over() as total_count from shipments s")}
        cross join lateral app.shipment_balance(s.id) bal
        where s.broker_id = $1
          and ($2::text is null or s.status = $2::shipment_status)
          and ($3::uuid is null or s.dealer_contact_id = $3 or s.truck_owner_contact_id = $3)
          and ($4 = '' or s.reference_number ilike '%' || $4 || '%'
               or d.name ilike '%' || $4 || '%' or o.name ilike '%' || $4 || '%'
+              or s.goods_description ilike '%' || $4 || '%'
+              or s.loading_location ilike '%' || $4 || '%'
+              or s.delivery_location ilike '%' || $4 || '%'
               or t.registration_normalized like '%' || upper(regexp_replace($4, '[^A-Za-z0-9]', '', 'g')) || '%')
+         and (not $5::boolean or s.shipment_date >= date_trunc('month', current_date)::date)
        order by s.shipment_date desc, s.created_at desc, s.id
-       limit $5 offset $6`,
-      [ctx.orgId, status, contactId ?? null, q, limit, offset],
+       limit $6 offset $7`,
+      [ctx.orgId, status, contactId ?? null, q, monthOnly, limit, offset],
     );
     const total = result.rows.length > 0 ? Number(result.rows[0].total_count) : 0;
     const items = result.rows.map((row) => ({
@@ -254,9 +284,16 @@ export async function updateShipmentStatus(
 
 export interface ShipmentUpdateInput {
   status?: ShipmentStatus;
+  dealerContactId?: string;
+  truckOwnerContactId?: string;
+  truckId?: string;
+  referenceNumber?: string | null;
+  shipmentDate?: string;
   goodsDescription?: string | null;
   loadingLocation?: string | null;
   deliveryLocation?: string | null;
+  dieselPaise?: number | null;
+  returnLoad?: ReturnLoad | null;
   deliveryDate?: string | null;
   notes?: string | null;
   dealerFreightPaise?: number;
@@ -286,9 +323,22 @@ export async function updateShipment(
 
     const merged = {
       status: patch.status ?? current.status,
+      dealerContactId: patch.dealerContactId ?? current.dealer_contact_id,
+      truckOwnerContactId: patch.truckOwnerContactId ?? current.truck_owner_contact_id,
+      truckId: patch.truckId ?? current.truck_id,
+      referenceNumber:
+        "referenceNumber" in patch ? patch.referenceNumber : current.reference_number,
+      shipmentDate: patch.shipmentDate ?? current.shipment_date,
       goodsDescription: "goodsDescription" in patch ? patch.goodsDescription : current.goods_description,
       loadingLocation: "loadingLocation" in patch ? patch.loadingLocation : current.loading_location,
       deliveryLocation: "deliveryLocation" in patch ? patch.deliveryLocation : current.delivery_location,
+      dieselPaise:
+        "dieselPaise" in patch
+          ? patch.dieselPaise
+          : current.diesel_paise == null
+            ? null
+            : Number(current.diesel_paise),
+      returnLoad: "returnLoad" in patch ? patch.returnLoad : (current.return_load as ReturnLoad | null),
       deliveryDate: "deliveryDate" in patch ? patch.deliveryDate : current.delivery_date,
       notes: "notes" in patch ? patch.notes : current.notes,
       dealerFreightPaise: patch.dealerFreightPaise ?? Number(current.dealer_freight_paise),
@@ -300,9 +350,16 @@ export async function updateShipment(
       await sql.query(
         `update shipments set
            status = $3::shipment_status,
+           dealer_contact_id = $13,
+           truck_owner_contact_id = $14,
+           truck_id = $15,
+           reference_number = $16,
+           shipment_date = $17::date,
            goods_description = $4,
            loading_location = $5,
            delivery_location = $6,
+           diesel_paise = $11,
+           return_load = $12,
            notes = $8,
            dealer_freight_paise = $9,
            truck_owner_freight_paise = $10,
@@ -321,10 +378,20 @@ export async function updateShipment(
           merged.notes ?? null,
           merged.dealerFreightPaise,
           merged.truckOwnerFreightPaise,
+          merged.dieselPaise ?? null,
+          merged.returnLoad ?? null,
+          merged.dealerContactId,
+          merged.truckOwnerContactId,
+          merged.truckId,
+          merged.referenceNumber ?? null,
+          merged.shipmentDate,
         ],
       );
     } catch (error) {
       const err = error as { code?: string; constraint?: string; message?: string };
+      if (err.code === "23505" && err.constraint?.includes("reference")) {
+        throw new UserFacingError("A shipment with this reference number already exists.");
+      }
       if (err.code === "23514") {
         if (err.constraint === "shipments_dates") {
           throw new UserFacingError("The delivery date cannot be before the shipment date.");

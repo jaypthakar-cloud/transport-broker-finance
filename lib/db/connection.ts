@@ -19,6 +19,8 @@
 
 import path from "node:path";
 import { mkdir, readdir, readFile } from "node:fs/promises";
+import { acquireDatabaseLock, releaseDatabaseLockSync, type LockHandle } from "./pglite-lock";
+import { databaseSslConfig } from "./database-tls";
 
 export type Row = Record<string, unknown>;
 
@@ -34,10 +36,32 @@ export interface PgLikeError extends Error {
 }
 
 const MIGRATIONS_DIR = path.join(process.cwd(), "supabase", "migrations");
-const LOCAL_DATA_DIR = path.join(process.cwd(), ".data", "pglite");
+
+/**
+ * Local PGlite directory. PGLITE_DATA_DIR lets tests and extra local setups use
+ * an isolated directory; the default keeps the existing development database.
+ */
+const LOCAL_DATA_DIR = process.env.PGLITE_DATA_DIR
+  ? path.resolve(process.env.PGLITE_DATA_DIR)
+  : path.join(process.cwd(), ".data", "pglite");
+
+export function localDatabaseDir(): string {
+  return LOCAL_DATA_DIR;
+}
 
 export function isLocalDatabase(): boolean {
-  return !process.env.DATABASE_URL;
+  return !databaseConnectionString();
+}
+
+function assertLocalFallbackAllowed(): void {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("A hosted Postgres connection string is required in production");
+  }
+}
+
+/** Select the first configured hosted Postgres URL, ignoring blank values. */
+export function databaseConnectionString(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return [env.DATABASE_URL, env.POSTGRES_URL, env.POSTGRES_PRISMA_URL].find((value) => Boolean(value?.trim()))?.trim();
 }
 
 /**
@@ -88,13 +112,14 @@ interface LocalState {
   client: import("@electric-sql/pglite").PGlite | null;
   ready: Promise<void> | null;
   lock: Promise<unknown>;
+  lockHandle: LockHandle | null;
 }
 
 const globalForDb = globalThis as unknown as { __ffiLocal?: LocalState };
 
 function localState(): LocalState {
   if (!globalForDb.__ffiLocal) {
-    globalForDb.__ffiLocal = { client: null, ready: null, lock: Promise.resolve() };
+    globalForDb.__ffiLocal = { client: null, ready: null, lock: Promise.resolve(), lockHandle: null };
   }
   return globalForDb.__ffiLocal;
 }
@@ -121,17 +146,54 @@ async function getLocalSql(): Promise<SqlClient> {
   const state = localState();
   if (!state.ready) {
     state.ready = (async () => {
-      const { PGlite } = await import("@electric-sql/pglite");
       // PGlite creates the database directory itself but not its parents.
       await mkdir(path.dirname(LOCAL_DATA_DIR), { recursive: true });
-      const client = new PGlite(LOCAL_DATA_DIR);
-      await client.waitReady;
-      state.client = client;
-      await runMigrations(pgliteClient());
+      // One writer per data directory. Throws DatabaseLockedError with the owner.
+      const lock = await acquireDatabaseLock(LOCAL_DATA_DIR);
+      try {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const client = new PGlite(LOCAL_DATA_DIR);
+        await client.waitReady;
+        state.client = client;
+        state.lockHandle = lock;
+        registerExitRelease(lock);
+        await runMigrations(pgliteClient());
+      } catch (error) {
+        state.client = null;
+        state.lockHandle = null;
+        await lock.release();
+        throw error;
+      }
     })();
+    // A rejected start must be retryable: do not cache the lock conflict forever.
+    state.ready.catch(() => {
+      state.ready = null;
+    });
   }
   await state.ready;
   return pgliteClient();
+}
+
+const exitReleaseRegistered = new Set<LockHandle>();
+
+function registerExitRelease(lock: LockHandle): void {
+  if (exitReleaseRegistered.has(lock)) return;
+  exitReleaseRegistered.add(lock);
+  process.once("exit", () => {
+    releaseDatabaseLockSync(lock);
+  });
+}
+
+/** Close the local database and release its writer lock (tests, scripts, shutdown). */
+export async function closeLocalDatabase(): Promise<void> {
+  const state = localState();
+  const client = state.client;
+  const lock = state.lockHandle;
+  state.client = null;
+  state.lockHandle = null;
+  state.ready = null;
+  if (client) await client.close();
+  if (lock) await lock.release();
 }
 
 /** Serialises work on the single embedded connection (transactions must not interleave). */
@@ -159,12 +221,17 @@ function pgPool(): import("pg").Pool {
   if (!globalForPg.__ffiPg.pool) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { Pool } = require("pg") as typeof import("pg");
-    const connectionString = process.env.DATABASE_URL;
-    if (!connectionString) throw new Error("DATABASE_URL is not set");
+    const connectionString = databaseConnectionString();
+    if (!connectionString) throw new Error("No hosted Postgres connection string is set");
     globalForPg.__ffiPg.pool = new Pool({
       connectionString,
       max: Number(process.env.DATABASE_POOL_MAX ?? 5),
-      ssl: process.env.DATABASE_SSL === "disable" ? false : { rejectUnauthorized: false },
+      connectionTimeoutMillis: 5_000,
+      idleTimeoutMillis: 10_000,
+      statement_timeout: 5_000,
+      // TLS verification is on. databaseSslConfig throws on unsafe settings, so
+      // the app cannot start with an unverified database connection.
+      ssl: databaseSslConfig(),
     });
   }
   return globalForPg.__ffiPg.pool;
@@ -182,20 +249,34 @@ function pgClientAdapter(client: import("pg").PoolClient): SqlClient {
   };
 }
 
+/** A pinned Postgres connection for migration transactions; callers must close it. */
+export async function migrationSql(): Promise<SqlClient & { close: () => Promise<void> }> {
+  if (isLocalDatabase()) {
+    const sql = await getLocalSql();
+    return { ...sql, close: async () => closeLocalDatabase() };
+  }
+  const client = await pgPool().connect();
+  const sql = pgClientAdapter(client);
+  return { ...sql, close: async () => client.release() };
+}
+
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 export async function systemSql(): Promise<SqlClient> {
   if (testSql) return testSql;
-  if (isLocalDatabase()) return getLocalSql();
-  const client = await pgPool().connect();
+  if (isLocalDatabase()) {
+    assertLocalFallbackAllowed();
+    return getLocalSql();
+  }
+  const pool = pgPool();
   return {
     async query<T = Row>(sql: string, params?: unknown[]) {
-      const result = await client.query(sql, params as unknown[]);
+      const result = await pool.query(sql, params as unknown[]);
       return { rows: result.rows as T[] };
     },
     async exec(sql: string) {
-      await client.query(sql);
+      await pool.query(sql);
     },
   };
 }
@@ -216,6 +297,7 @@ export async function withSystemTransaction<T>(fn: (sql: SqlClient) => Promise<T
   }
 
   if (isLocalDatabase()) {
+    assertLocalFallbackAllowed();
     return withLocalLock(async () => {
       const sql = await getLocalSql();
       await sql.exec("begin");
@@ -260,6 +342,25 @@ export async function withUserContextOn<T>(
   return fn(sql);
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Start a transaction that is already switched to the end user, in one round
+ * trip instead of three. The id comes from our own signed session and the UUID
+ * shape is checked first, so it cannot alter the statement.
+ */
+async function beginAsUser(sql: SqlClient, userId: string): Promise<void> {
+  if (UUID_RE.test(userId)) {
+    await sql.exec(
+      `begin; set local app.user_id = '${userId}'; set local role authenticated`,
+    );
+    return;
+  }
+  await sql.exec("begin");
+  await sql.query("select set_config('app.user_id', $1, true)", [userId]);
+  await sql.exec("set local role authenticated");
+}
+
 /**
  * Run `fn` as an authenticated end user. RLS policies see app.current_user_id()
  * and only return rows the user's organisations own.
@@ -284,6 +385,7 @@ export async function withUserContext<T>(
   }
 
   if (isLocalDatabase()) {
+    assertLocalFallbackAllowed();
     return withLocalLock(async () => {
       const sql = await getLocalSql();
       await sql.exec("begin");
@@ -301,8 +403,8 @@ export async function withUserContext<T>(
   const client = await pgPool().connect();
   const sql = pgClientAdapter(client);
   try {
-    await sql.exec("begin");
-    const result = await run(sql);
+    await beginAsUser(sql, userId);
+    const result = await fn(sql);
     await sql.exec("commit");
     return result;
   } catch (error) {

@@ -1,77 +1,39 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getAppContext } from "@/lib/auth/context";
-import { registerAction } from "@/app/auth-actions";
-import { googleAuthEnabled } from "@/lib/auth/supabase-server";
-import { Button, Field, Input, Notice } from "@/components/ui";
+import { LanguageSelector } from "@/components/language-selector";
+import { getLanguageFromCookie } from "@/lib/finance/translations";
+import { word } from "@/lib/finance/words";
+import { localizedMetadata } from "@/lib/finance/metadata";
+import { RegisterForm } from "./register-form";
 
-export const metadata = { title: "Create account · Fleet Fuel Intelligence" };
+export function generateMetadata() {
+  return localizedMetadata("Create account", "खाता बनाएं", "ખાતું બનાવો");
+}
 
-export default async function RegisterPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ error?: string }>;
-}) {
+export default async function RegisterPage() {
   const context = await getAppContext();
-  if (context) redirect("/overview");
-  const params = await searchParams;
+  if (context) redirect("/finance");
+  const cookieStore = await cookies();
+  const language = getLanguageFromCookie(cookieStore.get("app_language")?.value);
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-100 px-4 py-10">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-600">
-          Fleet Fuel Intelligence
-        </p>
-        <h1 className="mt-3 text-2xl font-semibold text-slate-900">Create your fleet account</h1>
-        <p className="mt-1 text-sm text-slate-600">
-          You become the owner of a new organisation. Already registered?{" "}
-          <Link href="/login" className="font-medium text-blue-600 hover:underline">
-            Sign in
+    <div className="flex min-h-[100dvh] w-full items-start justify-center overflow-x-hidden bg-slate-100 px-3 py-4 sm:items-center sm:px-4 sm:py-10">
+      <div className="w-full min-w-0 max-w-md rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-8">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-2xl font-extrabold tracking-[0.12em] text-blue-800">HISAAB</p>
+          <LanguageSelector language={language} />
+        </div>
+        <h1 className="mt-3 text-2xl font-bold text-slate-900">{word("register_title", language)}</h1>
+        <p className="mt-1 text-base text-slate-700">
+          {word("register_subtitle", language)} {word("register_already", language)}{" "}
+          <Link href="/login" className="font-semibold text-blue-700 underline">
+            {word("register_sign_in", language)}
           </Link>
         </p>
 
-        {params?.error ? (
-          <div className="mt-4">
-            <Notice tone="red">{params.error}</Notice>
-          </div>
-        ) : null}
-
-        {googleAuthEnabled() ? (
-          <div className="mt-6">
-            <a
-              href="/auth/google"
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
-            >
-              Continue with Google
-            </a>
-            <p className="mt-4 text-center text-xs text-slate-500">
-              A business account is created from your Google name, or use email below.
-            </p>
-          </div>
-        ) : null}
-
-        <form action={registerAction} className="mt-6 space-y-4">
-          <Field label="Your name">
-            <Input name="fullName" required autoComplete="name" placeholder="Ramesh Patel" />
-          </Field>
-          <Field label="Company / fleet name">
-            <Input name="organizationName" required placeholder="Patel Roadlines" />
-          </Field>
-          <Field label="Email">
-            <Input name="email" type="email" required autoComplete="email" placeholder="owner@company.com" />
-          </Field>
-          <Field label="Password" hint="At least 8 characters.">
-            <Input name="password" type="password" required minLength={8} autoComplete="new-password" />
-          </Field>
-          <Button type="submit" className="w-full">
-            Create account
-          </Button>
-        </form>
-
-        <p className="mt-5 text-xs leading-relaxed text-slate-500">
-          Your organisation&apos;s vehicles, drivers, fuel readings and documents are visible only to
-          your team, enforced by database row level security.
-        </p>
+        <RegisterForm language={language} />
       </div>
     </div>
   );

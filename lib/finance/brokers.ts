@@ -13,7 +13,7 @@ import { mapBroker } from "./map";
 import { brokerInputSchema } from "./schemas";
 import type { Broker } from "./types";
 import { NotFoundError, UserFacingError } from "@/lib/services/errors";
-import { assertCanWrite } from "./access";
+import { assertCanManageCompany } from "./access";
 
 const BROKER_SELECT = `
   select b.*, o.name as business_name
@@ -31,7 +31,7 @@ export interface BrokerInput {
 
 /** Create or update the finance profile for the signed-in business. */
 export async function registerBroker(ctx: AppContext, input: BrokerInput): Promise<Broker> {
-  assertCanWrite(ctx);
+  assertCanManageCompany(ctx);
   const parsed = brokerInputSchema.parse(input);
   return withUserContext(ctx.userId, async (sql) => {
     await sql.query(
@@ -73,6 +73,22 @@ export async function requireBrokerRow(sql: SqlClient, brokerId: string): Promis
       "Business setup is not complete. Save the business profile first.",
     );
   }
+}
+
+/**
+ * Create the finance profile row on demand, so a new company can add a dealer,
+ * a truck owner, a truck or a shipment before it saves the profile. The
+ * business name comes from the organisation; the owner name and phone stay
+ * blank until the profile screen saves them.
+ */
+export async function ensureBrokerRow(sql: SqlClient, ctx: AppContext): Promise<void> {
+  await sql.query(
+    `insert into brokers (id, owner_name, phone)
+     select o.id, coalesce(btrim(o.name), ''), coalesce(btrim(o.contact_phone), '')
+     from organizations o where o.id = $1
+     on conflict (id) do nothing`,
+    [ctx.orgId],
+  );
 }
 
 export async function audit(

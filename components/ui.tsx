@@ -1,6 +1,5 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import type { ConsumptionQuality, DataSource } from "@/lib/domain/types";
 
 type Tone = "gray" | "blue" | "green" | "amber" | "red" | "purple" | "slate";
 
@@ -124,6 +123,10 @@ export function Field({
 const CONTROL =
   "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-100";
 
+/** Large, easy-to-tap control used by the finance forms. */
+export const formInputClass =
+  "min-h-14 w-full rounded-xl border-2 border-slate-300 bg-white px-4 text-lg text-slate-900 outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-100";
+
 export function Input(props: React.InputHTMLAttributes<HTMLInputElement>) {
   const { className = "", ...rest } = props;
   return <input {...rest} className={`${CONTROL} ${className}`} />;
@@ -201,35 +204,6 @@ export function EmptyState({
       {action ? <div className="mt-3 flex justify-center">{action}</div> : null}
     </div>
   );
-}
-
-const SOURCE_TONES: Record<DataSource, Tone> = {
-  manual: "gray",
-  simulated: "purple",
-  gps_device: "blue",
-  fuel_sensor: "green",
-  ecu: "green",
-};
-
-const SOURCE_LABELS: Record<DataSource, string> = {
-  manual: "Manual",
-  simulated: "Simulated",
-  gps_device: "GPS device",
-  fuel_sensor: "Fuel sensor",
-  ecu: "ECU / CAN",
-};
-
-export function SourceBadge({ source }: { source: DataSource | string | null }) {
-  if (!source) return <Badge tone="gray">No data</Badge>;
-  const key = source as DataSource;
-  return <Badge tone={SOURCE_TONES[key] ?? "gray"}>{SOURCE_LABELS[key] ?? source}</Badge>;
-}
-
-export function QualityBadge({ quality }: { quality: ConsumptionQuality | string | null }) {
-  if (!quality) return <Badge tone="gray">—</Badge>;
-  if (quality === "verified") return <Badge tone="green">Verified</Badge>;
-  if (quality === "estimated") return <Badge tone="amber">Estimated</Badge>;
-  return <Badge tone="gray">Insufficient</Badge>;
 }
 
 export function ToneLink({ href, children }: { href: string; children: ReactNode }) {

@@ -6,6 +6,7 @@ export type MilestoneSide = "dealer_receivable" | "truck_owner_payable";
 export type MilestoneStatus = "pending" | "due" | "completed" | "cancelled";
 export type PaymentDirection = "money_in" | "money_out";
 export type TransactionKind = "payment" | "adjustment" | "reversal";
+export type ReturnLoad = "empty" | "booked";
 
 export interface Broker {
   id: string;
@@ -59,6 +60,8 @@ export interface Shipment {
   goodsDescription: string | null;
   loadingLocation: string | null;
   deliveryLocation: string | null;
+  dieselPaise: number | null;
+  returnLoad: ReturnLoad | null;
   dealerFreightPaise: number;
   truckOwnerFreightPaise: number;
   dealerInitialPercent: number;
@@ -132,6 +135,9 @@ export interface OutstandingRow {
   referenceNumber: string;
   shipmentDate: string;
   status: ShipmentStatus;
+  dieselPaise: number | null;
+  dealerFreightPaise: number;
+  truckOwnerFreightPaise: number;
   contactId: string;
   contactName: string;
   contactPhone: string;

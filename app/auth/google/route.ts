@@ -37,8 +37,7 @@ export async function GET(request: Request) {
 }
 
 function siteOrigin(request: Request): string {
-  const configured = process.env.NEXT_PUBLIC_SITE_URL;
-  if (configured) return configured.replace(/\/+$/, "");
+  // Keep the OAuth callback on the same host as the incoming request.
   return new URL(request.url).origin;
 }
 

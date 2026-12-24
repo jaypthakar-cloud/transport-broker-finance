@@ -10,7 +10,7 @@ import type { AppContext } from "@/lib/auth/context";
 import { mapTruck } from "./map";
 import { truckInputSchema, truckUpdateSchema } from "./schemas";
 import type { Truck } from "./types";
-import { audit, requireBrokerRow } from "./brokers";
+import { audit, ensureBrokerRow } from "./brokers";
 import { ensureContactRole } from "./contacts";
 import { NotFoundError, UserFacingError } from "@/lib/services/errors";
 import { assertCanWrite } from "./access";
@@ -32,7 +32,7 @@ export async function createTruck(ctx: AppContext, input: TruckInput): Promise<T
   assertCanWrite(ctx);
   const parsed = truckInputSchema.parse(input);
   return withUserContext(ctx.userId, async (sql) => {
-    await requireBrokerRow(sql, ctx.orgId);
+    await ensureBrokerRow(sql, ctx);
     await ensureContactRole(sql, ctx, parsed.ownerContactId, "truck_owner");
 
     let result;
