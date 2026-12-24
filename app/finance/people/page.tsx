@@ -1,3 +1,4 @@
+import { AddPersonForm } from "@/app/finance/people/add-person";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { requireContext } from "@/lib/auth/context";
@@ -26,6 +27,7 @@ export default async function PeoplePage() {
         </Link>
         <h1 className="mt-3 text-3xl font-bold text-slate-950">{t("contacts")}</h1>
       </header>
+      <AddPersonForm />
       <PeopleSection title={t("customer")} people={customers} empty={t("no_customers_owed")} />
       <PeopleSection title={t("truck_owner")} people={truckOwners} empty={t("no_owners_owed")} />
     </div>

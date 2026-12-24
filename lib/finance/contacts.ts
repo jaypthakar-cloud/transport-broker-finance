@@ -47,7 +47,8 @@ export async function createContact(ctx: AppContext, input: ContactInput): Promi
     // role instead of making a second contact with the same name and number.
     const existing = await sql.query(
       `select id from contacts
-       where broker_id = $1 and app.normalize_phone(phone) = app.normalize_phone($2)
+       where broker_id = $1 and app.normalize_phone($2) <> ''
+         and app.normalize_phone(phone) = app.normalize_phone($2)
        limit 1`,
       [ctx.orgId, parsed.phone],
     );

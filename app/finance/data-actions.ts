@@ -136,18 +136,28 @@ export async function reversePaymentAction(formData: FormData) {
   );
 }
 
-export async function addOwnerAction(formData: FormData) {
-  await run("/finance/owners", "owner added", async (ctx) => {
-    await createContact(ctx, {
-      name: str(formData, "name") || NO_NAME,
-      phone: str(formData, "phone"),
+/** Keep the current screen and any unsaved shipment fields in place. */
+export async function savePersonAction(formData: FormData): Promise<{ name: string } | { error: string }> {
+  const lang = getLanguageFromCookie((await cookies()).get("app_language")?.value);
+  try {
+    const ctx = await requireWritable();
+    const name = z.string().min(1).max(120).parse(str(formData, "name").trim());
+    const phone = str(formData, "phone").trim();
+    z.enum(["truck_owner", "dealer", "both"]).parse(str(formData, "role"));
+    if (phone) z.string().min(10).parse(phone.replace(/\D/g, ""));
+    const contact = await createContact(ctx, {
+      name,
+      phone,
       companyName: optionalStr(formData, "companyName") ?? null,
       roles: contactRoles(formData),
     });
-    revalidatePath("/finance/shipments/new");
-    revalidatePath("/finance/owners");
-    revalidatePath("/finance/trucks");
-  });
+    for (const page of ["shipments/new", "owners", "dealers", "people", "trucks"]) {
+      revalidatePath("/finance/" + page);
+    }
+    return { name: contact.name };
+  } catch (error) {
+    return { error: messageFor(error, lang) };
+  }
 }
 
 /** A truck with no owner chosen hangs on one shared "No name" owner. */

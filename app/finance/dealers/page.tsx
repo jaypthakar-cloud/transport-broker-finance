@@ -1,3 +1,4 @@
+import { AddPersonForm } from "@/app/finance/people/add-person";
 import Link from "next/link";
 import { requireContext } from "@/lib/auth/context";
 import { dealerBalances } from "@/lib/finance/reports";
@@ -20,6 +21,7 @@ export default async function DealersPage() {
     <div className="flex flex-col gap-6">
       <PageHeader titleKey="dealers_title" subKey="dealers_sub" />
 
+      <AddPersonForm only="dealer" />
       <Card className="overflow-hidden">
         {dealers.length === 0 ? (
           <div className="px-5">

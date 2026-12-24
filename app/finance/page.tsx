@@ -1,3 +1,4 @@
+import { AddPersonForm } from "@/app/finance/people/add-person";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { requireContext } from "@/lib/auth/context";
@@ -45,7 +46,6 @@ export default async function DashboardPage({
   const cookieStore = await cookies();
   const lang = getLanguageFromCookie(cookieStore.get("app_language")?.value);
   const data = await dashboardData(ctx);
-  const hasTrips = data.hasShipments;
   const net = data.receivablePaise - data.payablePaise;
 
   return (
@@ -67,6 +67,15 @@ export default async function DashboardPage({
           </>
         }
       />
+
+      <section className="space-y-2">
+        {!data.hasShipments && (
+          <h2 className="text-lg font-bold text-slate-900">
+            <L en="Who do you work with?" hi="आप किसके साथ काम करते हैं?" gu="તમે કોની સાથે કામ કરો છો?" />
+          </h2>
+        )}
+        <AddPersonForm />
+      </section>
 
       {/* Five numbers, each fact once */}
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-5">
@@ -389,51 +398,6 @@ export default async function DashboardPage({
           />
         </p>
       </Card>
-      {/* First use: three steps. Gone after the first trip. */}
-      {hasTrips ? null : (
-        <section className="rounded-2xl border-2 border-blue-300 bg-white px-4 py-4">
-          <h2 className="text-xl font-bold text-[#0F172A]">
-            <L en="Start here" hi="यहाँ से शुरू करें" gu="અહીંથી શરૂ કરો" />
-          </h2>
-          <p className="mt-1 text-base text-[#64748B]">
-            <L
-              en="Three steps. Then your money is on this screen."
-              hi="तीन कदम। फिर आपका पैसा इस स्क्रीन पर आ जाएगा।"
-              gu="ત્રણ પગલાં. પછી તમારા પૈસા આ સ્ક્રીન પર આવશે."
-            />
-          </p>
-          <ol className="mt-3 flex flex-col gap-3">
-            <li>
-              <Link
-                href="/finance/owners"
-                className="flex min-h-[64px] items-center gap-3 rounded-xl bg-[#1D4ED8] px-5 text-lg font-bold text-white"
-              >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#1D4ED8]">1</span>
-                <L en="Add your truck owner" hi="अपना ट्रक मालिक जोड़ें" gu="તમારો ટ્રક માલિક ઉમેરો" />
-              </Link>
-            </li>
-            <li>
-              <Link
-                href="/finance/shipments/new"
-                className="flex min-h-[64px] items-center gap-3 rounded-xl bg-[#1D4ED8] px-5 text-lg font-bold text-white"
-              >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#1D4ED8]">2</span>
-                <L en="Add your first trip" hi="अपना पहला भाड़ा जोड़ें" gu="તમારું પહેલું ભાડું ઉમેરો" />
-              </Link>
-            </li>
-            <li>
-              <Link
-                href="/finance/money"
-                className="flex min-h-[64px] items-center gap-3 rounded-xl bg-[#1D4ED8] px-5 text-lg font-bold text-white"
-              >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#1D4ED8]">3</span>
-                <L en="Record the money you got" hi="मिला हुआ पैसा दर्ज करें" gu="મળેલા પૈસા નોંધો" />
-              </Link>
-            </li>
-          </ol>
-        </section>
-      )}
-
     </div>
   );
 }

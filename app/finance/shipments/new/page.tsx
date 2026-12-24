@@ -1,10 +1,12 @@
+import { AddPersonForm } from "@/app/finance/people/add-person";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { requireContext } from "@/lib/auth/context";
 import { searchContacts } from "@/lib/finance/contacts";
 import { searchTrucks } from "@/lib/finance/trucks";
 import { createTranslator, getLanguageFromCookie } from "@/lib/finance/translations";
-import { Notice } from "@/components/ui";
+import { L } from "@/components/t";
+import { btnSecondary } from "@/lib/finance/ui-classes";
 import { FlashNotice } from "../../flash-notice";
 import { createShipmentAction } from "../../data-actions";
 import { localizedMetadata } from "@/lib/finance/metadata";
@@ -44,24 +46,30 @@ export default async function NewShipmentPage({
 
       {notReady ? (
         <div className="mt-6 space-y-3">
-          <Notice tone="amber">{t("Add a dealer, a truck owner and a truck first.")}</Notice>
-          <div className="flex flex-wrap gap-4 text-blue-700 underline">
-            <Link href="/finance/owners">{t("add_new_owner")}</Link>
-            <Link href="/finance/trucks">{t("add_new_truck")}</Link>
-          </div>
+          <p className="font-semibold">
+            <L en="Add what’s missing to start your shipment." hi="भाड़ा शुरू करने के लिए बाकी जानकारी जोड़ें।" gu="ભાડું શરૂ કરવા માટે બાકી માહિતી ઉમેરો." />
+          </p>
+          {(!dealers.length || !owners.length) && (
+            <AddPersonForm only={dealers.length ? "truck_owner" : owners.length ? "dealer" : undefined} />
+          )}
+          {!trucks.length && (
+            <Link className={btnSecondary} href="/finance/trucks">{t("add_new_truck")}</Link>
+          )}
         </div>
       ) : (
-        <ShipmentForm
-          action={createShipmentAction}
-          dealers={dealers}
-          owners={owners}
-          trucks={trucks}
-          lang={lang}
-          submitLabelKey="create_shipment"
-          cancelHref="/finance/shipments"
-        />
+        <>
+          <div className="mt-4"><AddPersonForm /></div>
+          <ShipmentForm
+            action={createShipmentAction}
+            dealers={dealers}
+            owners={owners}
+            trucks={trucks}
+            lang={lang}
+            submitLabelKey="create_shipment"
+            cancelHref="/finance/shipments"
+          />
+        </>
       )}
     </>
   );
 }
-

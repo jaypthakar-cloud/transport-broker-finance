@@ -1,11 +1,10 @@
+import { AddPersonForm } from "@/app/finance/people/add-person";
 import Link from "next/link";
 import { requireContext } from "@/lib/auth/context";
 import { ownerBalances } from "@/lib/finance/reports";
 import { FlashNotice } from "@/app/finance/flash-notice";
 import { Card, EmptyLine, PageHeader, W } from "@/components/finance-ui";
 import { money } from "@/lib/finance/amount";
-import { AddPersonForm } from "@/app/finance/people/add-person";
-import { L } from "@/components/t";
 import { WhatsAppButton } from "@/components/whatsapp-button";
 import { localizedMetadata } from "@/lib/finance/metadata";
 
@@ -23,6 +22,7 @@ export default async function OwnersPage() {
       <FlashNotice />
       <PageHeader titleKey="owners_title" subKey="owners_sub" />
 
+      <AddPersonForm only="truck_owner" />
       <Card className="overflow-hidden">
         {owners.length === 0 ? (
           <div className="px-5">
@@ -119,13 +119,6 @@ export default async function OwnersPage() {
         <div className="border-t border-[#E2E8F0] px-4 py-3 text-base text-[#64748B] sm:px-5">
           <W k="showing" /> {owners.length}
         </div>
-      </Card>
-
-      <Card className="p-4 sm:p-5">
-        <h2 className="mb-3 text-xl font-bold text-[#0F172A]">
-          <L en="Add a person" hi="नया व्यक्ति जोड़ें" gu="નવી વ્યક્તિ ઉમેરો" />
-        </h2>
-        <AddPersonForm />
       </Card>
 
     </div>
